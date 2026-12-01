@@ -153,7 +153,7 @@ class ReleaseV137Tests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         notes = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
 
-        self.assertIn("https://github.com/novaiax/novablock-X/releases/latest/download/NovaBlock.exe", readme)
+        self.assertIn(f"https://github.com/novaiax/novablock-X/releases/download/v{__version__}/NovaBlock.exe", readme)
         self.assertNotIn("https://github.com/novaiax/novablock-X/releases/latest/download/update.bat", readme)
         self.assertIn("78 règles", notes)
         self.assertIn("publication manuelle", notes)

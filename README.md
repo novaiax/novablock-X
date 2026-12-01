@@ -12,12 +12,12 @@ NovaBlock est une application Windows qui aide à éviter les contenus adultes e
 
 ## Télécharger NovaBlock
 
-[Télécharger NovaBlock.exe](https://github.com/novaiax/novablock-X/releases/latest/download/NovaBlock.exe)
+[Télécharger NovaBlock.exe · v1.0.40 en préversion](https://github.com/novaiax/novablock-X/releases/download/v1.0.40/NovaBlock.exe)
 
-Le même fichier installe NovaBlock ou prépare sa mise à jour. Il contient l’application et ses composants de protection.
+Ce fichier unique contient l’application et ses composants de protection. La v1.0.39 reste la version stable.
 
 - Sur un PC neuf, ouvre le fichier en administrateur et suis l’assistant pour configurer le blocage et ton contact de confiance.
-- Sur un PC déjà équipé, ouvre le fichier en administrateur et choisis **Préparer la mise à jour**. Sur une installation dont le dossier est protégé, elle s’applique au prochain redémarrage normal de Windows. Tes réglages restent en place.
+- Sur un PC déjà équipé, ouvre le fichier en administrateur et choisis **Préparer la mise à jour**. Cette option exige un dossier d’installation protégé et une récupération automatique active. La mise à jour s’applique au prochain redémarrage normal de Windows et conserve tes réglages.
 
 ## Licence
 
