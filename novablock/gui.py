@@ -28,6 +28,25 @@ def _verify_code_with_time(code: str, cfg: dict, parent: tk.Misc) -> bool | None
         return None
 
 
+def _request_unlock_feedback(*, context: str = "") -> tuple[str, str]:
+    try:
+        sent, total = mailer.request_unlock_code(context=context)
+    except trusted_clock.ClockUnavailable:
+        return "Heure HTTPS indisponible. Réessaie quand Internet fonctionne.", PRIMARY
+    except OSError:
+        log.exception("Could not save unlock request state")
+        return "Impossible d’enregistrer la demande de code.", PRIMARY
+    if not total:
+        return "Aucun contact de confiance disponible.", PRIMARY
+    if not sent:
+        return "Aucun nouveau code utilisable. Réessaie l’envoi.", PRIMARY
+    if sent < total:
+        return f"Code envoyé à {sent} contact sur {total}.", MUTED
+    if sent == 1:
+        return "Code envoyé à ton contact de confiance.", "#00b894"
+    return f"Code envoyé aux {sent} contacts de confiance.", "#00b894"
+
+
 def enable_dpi_awareness() -> None:
     """Make Tkinter use the actual display resolution on high-DPI screens.
     Without this, Windows scales the GUI like an old app and everything is
@@ -117,7 +136,7 @@ class SetupWizard:
         self.prefill_api_key = resend_api_key
         self.prefill_from_email = from_email
         self.root = tk.Tk()
-        self.root.title("NovaBlock — Installation")
+        self.root.title("Installation de NovaBlock")
         self.root.configure(bg=BG)
         _center(self.root, 720, 740)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -163,7 +182,7 @@ class SetupWizard:
 
     def _header(self, title: str, subtitle: str = "") -> None:
         tk.Label(self.container, text="NovaBlock", font=FONT_LG, fg=PRIMARY, bg=BG).pack(anchor="w")
-        tk.Label(self.container, text=f"Étape {self.step}/4 — {title}",
+        tk.Label(self.container, text=f"Étape {self.step}/4 · {title}",
                  font=FONT_MD, fg=ACCENT, bg=BG).pack(anchor="w", pady=(2, 0))
         if subtitle:
             tk.Label(self.container, text=subtitle, font=FONT_SM, fg=MUTED, bg=BG,
@@ -203,7 +222,7 @@ class SetupWizard:
         self._header(
             "Bienvenue",
             "NovaBlock est un bloqueur de contenu adulte avec accountability partner. "
-            "Très chiant à contourner — c'est volontaire.",
+                "Très chiant à contourner, et c'est volontaire.",
         )
 
         tk.Label(self.container, text="Comment ça marche", font=FONT_MD, fg=ACCENT, bg=BG).pack(anchor="w", pady=(8, 4))
@@ -221,7 +240,7 @@ class SetupWizard:
         tk.Label(self.container, justify="left", wraplength=640, fg=MUTED, bg=BG, font=FONT_SM, text=(
             "Un user admin déterminé peut booter en Safe Mode et désactiver le service. "
             "Aucun bloqueur userland ne peut empêcher ça. L'objectif est de rendre le contournement "
-            "assez chiant pour qu'un moment de faiblesse abandonne — pas de bloquer un attaquant motivé."
+            "assez chiant pour qu'un moment de faiblesse abandonne, pas de bloquer un attaquant motivé."
         )).pack(anchor="w")
 
         warn = tk.Label(
@@ -342,7 +361,7 @@ class SetupWizard:
     def _step_personal(self) -> None:
         self._header(
             "Toi & ton accountability partner",
-            "Choisis bien la personne — elle aura le code et tu devras lui demander pour débloquer. "
+            "Choisis bien la personne. Elle aura le code et tu devras lui demander pour débloquer. "
             "Idéal : un proche qui te connaît et qui n'a pas peur de te dire non."
         )
 
@@ -388,7 +407,7 @@ class SetupWizard:
         self.test_email_lbl.pack(side="left", padx=(10, 0))
 
         tk.Label(self.container,
-                 text="Ce test n'envoie PAS le vrai code — c'est juste pour vérifier "
+                 text="Cet e-mail de test sert uniquement à vérifier "
                       "que l'email arrive bien chez ton ami.",
                  font=("Segoe UI", 9), fg=MUTED, bg=BG, wraplength=640, justify="left").pack(anchor="w", pady=(4, 0))
 
@@ -412,9 +431,9 @@ class SetupWizard:
                 f"depuis l'installation de NovaBlock.</p>"
                 f"<p>Si tu vois cet email, ça veut dire que la livraison fonctionne. "
                 f"Tu recevras bientôt un autre email contenant le vrai code à 25 caractères.</p>"
-                f"<p style='color:#888;font-size:12px'>NovaBlock — bloqueur de contenu adulte avec accountability partner.</p>")
+                f"<p style='color:#888;font-size:12px'>NovaBlock, le bloqueur avec contact de confiance.</p>")
         ok = mailer._send(self.data["api_key"], self.data["from_email"], to,
-                          "NovaBlock — Email de test", html)
+                          "E-mail de test NovaBlock", html)
         if ok:
             self.root.after(0, lambda: self.test_email_lbl.config(
                 text=f"✓ Email envoyé à {to}", fg="#00b894"))
@@ -579,7 +598,7 @@ class SetupWizard:
             "  • Le code change automatiquement tous les 7 jours\n\n"
             "⚠️  Cliquer sur \"Terminer\" ferme automatiquement tous tes navigateurs\n"
             "(Chrome, Edge, Firefox, etc.) pour que les politiques DoH s'appliquent.\n"
-            "Tu pourras les rouvrir tout de suite après — tes onglets seront perdus."
+            "Tu pourras les rouvrir tout de suite après. Tes onglets seront perdus."
         )).pack(anchor="w")
 
         bar = tk.Frame(self.container, bg=BG)
@@ -618,7 +637,7 @@ class StatusWindow:
         self.root = tk.Tk()
         self.root.title("NovaBlock")
         self.root.configure(bg=BG)
-        _center(self.root, 520, 480)
+        _center(self.root, 560, 740)
         self.root.protocol("WM_DELETE_WINDOW", self.root.withdraw)
         self._build()
         self._refresh()
@@ -629,35 +648,37 @@ class StatusWindow:
 
         tk.Label(frm, text="NovaBlock", font=FONT_LG, fg=PRIMARY, bg=BG).pack(anchor="w")
         self.status_lbl = tk.Label(frm, text="", font=FONT_MD, fg=ACCENT, bg=BG, justify="left")
-        self.status_lbl.pack(anchor="w", pady=(8, 16))
+        self.status_lbl.pack(anchor="w", pady=(8, 8))
+
+        self._build_contacts(frm, wraplength=480)
 
         self.stats_lbl = tk.Label(frm, text="", font=FONT_SM, fg=MUTED, bg=BG, justify="left")
-        self.stats_lbl.pack(anchor="w", pady=(0, 16))
+        self.stats_lbl.pack(anchor="w", pady=(0, 8))
 
-        ttk.Separator(frm).pack(fill="x", pady=8)
+        ttk.Separator(frm).pack(fill="x", pady=4)
 
         self.unlock_btn = tk.Button(
-            frm, text="Demander le code à mon ami (24h de déblocage)",
-            font=FONT_MD, bg=PRIMARY, fg="white", relief="flat", padx=12, pady=8,
+            frm, text="Demander un code de déblocage",
+            font=FONT_MD, bg=PRIMARY, fg="white", relief="flat", padx=12, pady=6,
             command=self._request_unlock,
         )
-        self.unlock_btn.pack(fill="x", pady=4)
+        self.unlock_btn.pack(fill="x", pady=2)
 
         self.enter_btn = tk.Button(
-            frm, text="J'ai le code — débloquer 24h",
-            font=FONT_MD, bg="#fdcb6e", fg=ACCENT, relief="flat", padx=12, pady=8,
+            frm, text="Saisir le code pour débloquer 24 h",
+            font=FONT_MD, bg="#fdcb6e", fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._enter_code,
         )
-        self.enter_btn.pack(fill="x", pady=4)
+        self.enter_btn.pack(fill="x", pady=2)
 
         self.settings_btn = tk.Button(
             frm, text="⚙  Modifier mes infos",
             font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._open_settings,
         )
-        self.settings_btn.pack(fill="x", pady=(8, 4))
+        self.settings_btn.pack(fill="x", pady=(6, 2))
 
-        ttk.Separator(frm).pack(fill="x", pady=(12, 8))
+        ttk.Separator(frm).pack(fill="x", pady=(8, 6))
         tk.Label(frm, text="Sites bloqués manuellement",
                  font=FONT_SM, fg=ACCENT, bg=BG).pack(anchor="w")
 
@@ -669,7 +690,7 @@ class StatusWindow:
         self.add_site_btn.pack(fill="x", pady=2)
 
         self.remove_site_btn = tk.Button(
-            frm, text="− Retirer un site bloqué (code requis)",
+            frm, text="Retirer un site bloqué (code requis)",
             font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._remove_custom_site,
         )
@@ -680,7 +701,7 @@ class StatusWindow:
             font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._request_uninstall,
         )
-        self.uninstall_btn.pack(fill="x", pady=(16, 4))
+        self.uninstall_btn.pack(fill="x", pady=(10, 4))
 
         self.cancel_uninstall_btn = tk.Button(
             frm, text="Annuler la désinstallation",
@@ -691,8 +712,28 @@ class StatusWindow:
         self.feedback_lbl = tk.Label(frm, text="", font=FONT_SM, fg=MUTED, bg=BG, wraplength=460, justify="left")
         self.feedback_lbl.pack(anchor="w", pady=(8, 0))
 
+    def _build_contacts(self, parent: tk.Misc, *, wraplength: int) -> None:
+        tk.Label(parent, text="Contacts de confiance", font=("Segoe UI", 10, "bold"),
+                 fg=ACCENT, bg=BG).pack(anchor="w")
+        self.contacts_lbl = tk.Label(parent, text="", font=FONT_SM, fg=ACCENT, bg=BG,
+                                     anchor="w", justify="left", wraplength=_scaled(wraplength))
+        self.contacts_lbl.pack(fill="x", pady=(2, 8))
+
+    def _refresh_contacts(self, cfg: dict) -> None:
+        if cfg.get("_config_unreadable"):
+            self.contacts_lbl.config(text="Contacts indisponibles")
+            return
+        contact_lines = []
+        for label, prefix in (("Contact principal", "friend"), ("Contact de secours", "backup_friend")):
+            address = cfg.get(f"{prefix}_email", "").strip()
+            name = cfg.get(f"{prefix}_name", "").strip()
+            contact = f"{name} ({address})" if name and address else address
+            contact_lines.append(f"{label} : {contact or 'non renseigné'}")
+        self.contacts_lbl.config(text="\n".join(contact_lines))
+
     def _refresh(self) -> None:
         cfg = config.load()
+        self._refresh_contacts(cfg)
         if not cfg.get("install_ts"):
             self.status_lbl.config(text="Non installé.", fg=PRIMARY)
             return
@@ -701,7 +742,7 @@ class StatusWindow:
             h = remain // 3600
             m = (remain % 3600) // 60
             self.status_lbl.config(
-                text=f"⚠️  Déblocage temporaire actif — {h}h{m:02d}m restantes",
+                text=f"⚠️  Déblocage temporaire actif ({h} h {m:02d} min restantes)",
                 fg=PRIMARY,
             )
         else:
@@ -737,7 +778,7 @@ class StatusWindow:
     def _request_unlock(self) -> None:
         if not messagebox.askyesno(
             "Demander le code ?",
-            "Cliquer ici va envoyer un email à ton ami avec le détail de ta demande.\n\n"
+            "Tes contacts de confiance recevront un e-mail avec le détail de ta demande.\n\n"
             "Continuer ?",
         ):
             return
@@ -746,35 +787,7 @@ class StatusWindow:
         threading.Thread(target=self._do_request_unlock, daemon=True).start()
 
     def _do_request_unlock(self) -> None:
-        try:
-            trusted_clock.verified_now()
-        except trusted_clock.ClockUnavailable:
-            self.root.after(0, lambda: self.feedback_lbl.config(
-                text="Heure HTTPS indisponible ; aucun nouveau code envoyé.", fg=PRIMARY))
-            return
-        cfg = config.load()
-        # Generate a FRESH code, replace the hash, then email the new code to the friend.
-        new_code = crypto.generate_unlock_code()
-        new_hash = crypto.hash_code(new_code)
-        wk = config.record_unlock_request()
-        total = config.count_requests_total()
-        ok = mailer.send_unlock_request(
-            cfg.get("resend_api_key", ""),
-            cfg.get("from_email", "NovaBlock <onboarding@resend.dev>"),
-            cfg.get("friend_email", ""),
-            cfg.get("friend_name", "ami"),
-            cfg.get("user_name", "l'utilisateur"),
-            wk, total,
-            code=new_code,
-            machine_name=cfg.get("machine_name", ""),
-        )
-        if ok:
-            config.update_code_hash(new_hash)
-            msg = "Email envoyé à ton ami avec le code à utiliser."
-            color = "#00b894"
-        else:
-            msg = f"Échec de l'envoi : {mailer.get_last_error()}"
-            color = PRIMARY
+        msg, color = _request_unlock_feedback()
         self.root.after(0, lambda: self.feedback_lbl.config(text=msg, fg=color))
 
     def _enter_code(self) -> None:
@@ -799,7 +812,7 @@ class StatusWindow:
             "Cooldown de 7 jours. Pendant ces 7 jours :\n"
             "  • Le filtre reste 100% actif\n"
             "  • Tu peux annuler à tout moment\n"
-            "Au bout des 7j il te faudra le code de ton ami pour finaliser.\n\n"
+            "Au bout de 7 jours, il te faudra le code d’un contact de confiance pour finaliser.\n\n"
             "Continuer ?",
         ):
             return
@@ -810,17 +823,25 @@ class StatusWindow:
                                  "Impossible de dater le début des 7 jours. Réessaie avec Internet.",
                                  parent=self.root)
             return
-        cfg = config.load()
-        mailer.send_uninstall_request(
-            cfg.get("resend_api_key", ""),
-            cfg.get("from_email", "NovaBlock <onboarding@resend.dev>"),
-            cfg.get("friend_email", ""),
-            cfg.get("friend_name", "ami"),
-            cfg.get("user_name", "l'utilisateur"),
-            machine_name=cfg.get("machine_name", ""),
-        )
-        self.feedback_lbl.config(text="Cooldown 7j démarré. Ton ami a été notifié.", fg=MUTED)
+        self.feedback_lbl.config(text="Délai de 7 jours démarré. Notification en cours…", fg=MUTED)
         self._refresh()
+        threading.Thread(target=self._notify_uninstall_contacts, daemon=True).start()
+
+    def _notify_uninstall_contacts(self) -> None:
+        cfg = config.load()
+        contacts = config.trusted_contacts(cfg)
+        notified = sum(
+            mailer.send_uninstall_request(
+                cfg.get("resend_api_key", ""),
+                cfg.get("from_email", "NovaBlock <onboarding@resend.dev>"),
+                email, name or "ami", cfg.get("user_name", "l’utilisateur"),
+                machine_name=cfg.get("machine_name", ""),
+            )
+            for email, name in contacts
+        )
+        notice = (f"Contacts notifiés par e-mail ({notified}/{len(contacts)})." if notified
+                  else "Aucun contact notifié par e-mail.")
+        self.root.after(0, lambda: self.feedback_lbl.config(text=notice, fg=MUTED))
 
     def _cancel_uninstall(self) -> None:
         config.cancel_uninstall_cooldown()
@@ -828,8 +849,7 @@ class StatusWindow:
         self._refresh()
 
     def _open_settings(self) -> None:
-        """Editable settings dialog. All fields editable except friend_email,
-        which requires the unlock code first."""
+        """Edit general settings and code-protected contacts."""
         cfg = config.load()
         dlg = tk.Toplevel(self.root)
         dlg.title("Mes infos")
@@ -843,7 +863,7 @@ class StatusWindow:
         header = tk.Frame(dlg, bg=BG, padx=24, pady=16)
         header.pack(fill="x", side="top")
         tk.Label(header, text="Modifier mes infos", font=FONT_LG, fg=PRIMARY, bg=BG).pack(anchor="w")
-        tk.Label(header, text="Modifie librement, sauf l'email de ton ami qui demande le code.",
+        tk.Label(header, text="Le code d’un contact de confiance est requis pour modifier les contacts.",
                  font=FONT_SM, fg=MUTED, bg=BG).pack(anchor="w")
 
         # Footer (bottom — packed FIRST after header so buttons are always visible)
@@ -857,35 +877,41 @@ class StatusWindow:
         # Content (fills remaining space)
         wrap = tk.Frame(dlg, bg=BG, padx=24, pady=8)
         wrap.pack(fill="both", expand=True, side="top")
+        wrap.columnconfigure(0, weight=1)
+        wrap.columnconfigure(1, weight=2)
 
         fields: dict[str, tk.Entry] = {}
 
-        def _row(label: str, key: str, locked: bool = False, mask: bool = False):
-            tk.Label(wrap, text=label, font=FONT_SM, fg=ACCENT, bg=BG).pack(anchor="w", pady=(8, 2))
+        def _field(label: str, key: str, row: int, column: int, *, locked: bool = False, mask: bool = False):
             box = tk.Frame(wrap, bg=BG)
-            box.pack(fill="x")
+            box.grid(row=row, column=column, sticky="ew", padx=(0, 12) if column == 0 else 0, pady=(8, 0))
+            tk.Label(box, text=label, font=FONT_SM, fg=ACCENT, bg=BG).pack(anchor="w", pady=(0, 2))
             e = tk.Entry(box, font=FONT_MD, relief="solid", bd=1,
-                         show="•" if mask else "")
+                         show="•" if mask else "", width=12)
             e.insert(0, str(cfg.get(key, "")))
-            e.pack(side="left", fill="x", expand=True, ipady=4)
+            e.pack(fill="x", ipady=4)
             if locked:
                 e.config(state="readonly", readonlybackground="#f0f0f0")
             fields[key] = e
-            return box
 
-        _row("Ton prénom :", "user_name")
-        _row("Nom de cette machine :", "machine_name")
-        _row("Prénom de ton ami :", "friend_name")
-        friend_box = _row("Email de ton ami (verrouillé — code requis) :",
-                          "friend_email", locked=True)
+        _field("Ton prénom", "user_name", 0, 0)
+        _field("Nom de cette machine", "machine_name", 0, 1)
+        _field("Prénom du contact principal", "friend_name", 1, 0, locked=True)
+        _field("E-mail du contact principal", "friend_email", 1, 1, locked=True)
+        _field("Prénom du contact de secours", "backup_friend_name", 2, 0, locked=True)
+        _field("E-mail du contact de secours (facultatif)", "backup_friend_email", 2, 1, locked=True)
+        _field("Clé Resend", "resend_api_key", 3, 0, mask=True)
+        _field("E-mail expéditeur", "from_email", 3, 1)
 
-        # Unlock button next to friend_email
-        unlock_btn = tk.Button(friend_box, text="🔓 Déverrouiller",
+        unlock_btn = tk.Button(wrap, text="Modifier les contacts",
                                font=FONT_SM, bg="#fdcb6e", fg=ACCENT, relief="flat",
                                padx=10, pady=4)
-        unlock_btn.pack(side="left", padx=(8, 0))
+        unlock_btn.grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 0))
 
-        def _unlock_friend_email():
+        contact_code = None
+
+        def _unlock_contacts():
+            nonlocal contact_code
             code_dlg = CodeDialog(dlg)
             dlg.wait_window(code_dlg.top)
             if not code_dlg.result:
@@ -897,30 +923,47 @@ class StatusWindow:
             if not authorized:
                 messagebox.showerror("Erreur", "Code incorrect.", parent=dlg)
                 return
-            fields["friend_email"].config(state="normal", readonlybackground="white")
-            unlock_btn.config(state="disabled", text="✓ Déverrouillé")
+            contact_code = code_dlg.result
+            for key in config.CONTACT_FIELDS:
+                fields[key].config(state="normal")
+            unlock_btn.config(state="disabled", text="Contacts modifiables")
+            fields["friend_name"].focus_set()
 
-        unlock_btn.config(command=_unlock_friend_email)
-
-        _row("Clé Resend :", "resend_api_key", mask=True)
-        _row("Email expéditeur :", "from_email")
+        unlock_btn.config(command=_unlock_contacts)
 
         def _save():
-            new_cfg = config.load()
+            nonlocal contact_code
+            updates = {}
             for key, entry in fields.items():
+                if key in config.CONTACT_FIELDS and contact_code is None:
+                    continue
                 val = entry.get().strip()
-                if key == "friend_email" and "@" not in val:
-                    feedback.config(text="✗ Email de ton ami invalide.", fg=PRIMARY)
-                    return
                 if key == "resend_api_key" and val and not val.startswith("re_"):
                     feedback.config(text="✗ Clé Resend invalide (doit commencer par re_).", fg=PRIMARY)
                     return
                 if key == "from_email" and "@" not in val:
                     feedback.config(text="✗ Email expéditeur invalide.", fg=PRIMARY)
                     return
-                if val:
-                    new_cfg[key] = val
-            config.save(new_cfg)
+                if val or key in config.CONTACT_FIELDS:
+                    updates[key] = val
+            try:
+                if not config.update_contact_settings(updates, code=contact_code):
+                    contact_code = None
+                    for key in config.CONTACT_FIELDS:
+                        fields[key].config(state="readonly")
+                    feedback.config(text="Le code a changé ou a expiré. Saisis le code en cours.", fg=PRIMARY)
+                    unlock_btn.config(state="normal", text="Modifier les contacts")
+                    return
+            except trusted_clock.ClockUnavailable:
+                feedback.config(text="Heure HTTPS indisponible. Réessaie quand Internet fonctionne.", fg=PRIMARY)
+                return
+            except ValueError as exc:
+                feedback.config(text=str(exc), fg=PRIMARY)
+                return
+            except OSError:
+                log.exception("Could not save contact settings")
+                feedback.config(text="Impossible d’enregistrer les réglages.", fg=PRIMARY)
+                return
             feedback.config(text="✓ Infos mises à jour.", fg="#00b894")
             dlg.after(800, dlg.destroy)
             self._refresh()
@@ -971,7 +1014,7 @@ class StatusWindow:
                 hint.config(text="Exemple : tiktok.com, instagram.com, twitter.com")
             else:
                 label.config(text="URL précise :")
-                hint.config(text="Exemple : https://movix.cash/movie/abc123 — seule cette page est bloquée")
+                hint.config(text="Exemple : https://movix.cash/movie/abc123 (seule cette page est bloquée)")
         scope.trace_add("write", _update_hint)
 
         warn = tk.Label(dlg, text="⚠️  Tu pourras le rajouter mais le retirer demandera le code de ton ami.",
@@ -1226,7 +1269,7 @@ class BlockedPopup:
         self.keyword = keyword
         self.target_hwnd = hwnd
         self.root = tk.Toplevel(BlockedPopup._parent_root)
-        self.root.title("NovaBlock — Site bloqué")
+        self.root.title("Site bloqué par NovaBlock")
         self.root.configure(bg=PRIMARY)
         self.root.overrideredirect(True)
 
@@ -1346,35 +1389,9 @@ class BlockedPopup:
         threading.Thread(target=self._do_request_email, daemon=True).start()
 
     def _do_request_email(self) -> None:
-        try:
-            trusted_clock.verified_now()
-        except trusted_clock.ClockUnavailable:
-            self.root.after(0, lambda: self.feedback.config(
-                text="Heure HTTPS indisponible ; aucun nouveau code envoyé.", fg=PRIMARY))
-            return
-        cfg = config.load()
-        new_code = crypto.generate_unlock_code()
-        new_hash = crypto.hash_code(new_code)
-        wk = config.record_unlock_request()
-        total = config.count_requests_total()
-        ok = mailer.send_unlock_request(
-            cfg.get("resend_api_key", ""),
-            cfg.get("from_email", "NovaBlock <onboarding@resend.dev>"),
-            cfg.get("friend_email", ""),
-            cfg.get("friend_name", "ami"),
-            cfg.get("user_name", "l'utilisateur"),
-            wk, total,
-            code=new_code,
+        msg, color = _request_unlock_feedback(
             context=f"Tentative d'accès à un site contenant : « {self.keyword} »",
-            machine_name=cfg.get("machine_name", ""),
         )
-        if ok:
-            config.update_code_hash(new_hash)
-            msg = "✓ Email envoyé à ton ami avec le code. Attends qu'il te le donne."
-            color = "#00b894"
-        else:
-            msg = f"✗ Échec d'envoi : {mailer.get_last_error()}"
-            color = PRIMARY
         self.root.after(0, lambda: self.feedback.config(text=msg, fg=color))
 
     def _enter_code(self) -> None:

@@ -1,7 +1,10 @@
 import logging
 from datetime import datetime
+from threading import Lock
 
 import requests
+
+from . import config, crypto, trusted_clock
 
 log = logging.getLogger("novablock.mailer")
 
@@ -9,10 +12,38 @@ RESEND_URL = "https://api.resend.com/emails"
 
 
 _LAST_ERROR: str = ""
+_unlock_request_lock = Lock()
 
 
 def get_last_error() -> str:
     return _LAST_ERROR
+
+
+def request_unlock_code(*, context: str = "") -> tuple[int, int]:
+    """Send the same fresh code separately and commit it if delivery succeeds."""
+    with _unlock_request_lock:
+        trusted_clock.verified_now()
+        cfg = config.load()
+        contacts = config.trusted_contacts(cfg)
+        if not contacts:
+            return 0, 0
+        code = crypto.generate_unlock_code()
+        code_hash = crypto.hash_code(code)
+        week_count = config.record_unlock_request()
+        total_count = config.count_requests_total()
+        delivered = sum(
+            send_unlock_request(
+                cfg.get("resend_api_key", ""),
+                cfg.get("from_email", "NovaBlock <onboarding@resend.dev>"),
+                email, name or "ami", cfg.get("user_name", "l’utilisateur"),
+                week_count, total_count, code=code, context=context,
+                machine_name=cfg.get("machine_name", ""),
+            )
+            for email, name in contacts
+        )
+        if delivered and not config.update_code_hash(code_hash, expected_contacts=contacts):
+            delivered = 0
+        return delivered, len(contacts)
 
 
 def _send(api_key: str, from_email: str, to: str, subject: str, html: str) -> bool:
@@ -47,9 +78,8 @@ def _send(api_key: str, from_email: str, to: str, subject: str, html: str) -> bo
 def send_setup_email(api_key: str, from_email: str, friend_email: str,
                      friend_name: str, user_name: str, code: str,
                      machine_name: str = "") -> bool:
-    label = f"{user_name}" + (f" — {machine_name}" if machine_name else "")
-    subject = f"[{machine_name}] {user_name} a besoin de ton aide — code à conserver" if machine_name \
-              else f"{user_name} a besoin de ton aide — code à conserver"
+    machine_tag = f"[{machine_name}] " if machine_name else ""
+    subject = f"{machine_tag}{user_name} a besoin de ton aide (code à conserver)"
     machine_html = ""
     if machine_name:
         machine_html = (f'<p style="background:#dfe6e9;padding:10px;border-radius:6px;'
@@ -76,7 +106,7 @@ def send_setup_email(api_key: str, from_email: str, friend_email: str,
       <div style="background: #fff3cd; border-left: 4px solid #d63031; padding: 18px; margin: 24px 0; border-radius: 6px;">
         <p style="margin: 0 0 8px 0; font-weight: bold; color: #d63031;">🔐 Code de déblocage (à conserver précieusement) :</p>
         <p style="font-family: 'Courier New', monospace; font-size: 22px; letter-spacing: 2px; margin: 8px 0 0 0; color: #2d3436; user-select: all; background: white; padding: 12px; border-radius: 4px; text-align: center;">{code}</p>
-        <p style="margin: 12px 0 0 0; font-size: 13px; color: #636e72;">Ce code est valable 7 jours. Tu en recevras un nouveau automatiquement chaque semaine — l'ancien deviendra inutile.</p>
+        <p style="margin: 12px 0 0 0; font-size: 13px; color: #636e72;">Ce code est valable 7 jours. Tu en recevras un nouveau automatiquement chaque semaine. L’ancien ne sera plus valable.</p>
       </div>
 
       <h3 style="color: #2d3436; margin-top: 28px;">💌 Ce qui va se passer ensuite</h3>
@@ -91,7 +121,7 @@ def send_setup_email(api_key: str, from_email: str, friend_email: str,
       <p>C'est <strong>à toi de décider</strong>. Mais souviens-toi : si {user_name} te demande ce code, ça veut dire qu'il/elle essaye d'accéder à du contenu adulte <strong>maintenant</strong>, alors qu'il/elle a installé cette app à un moment de lucidité pour ne plus le faire.</p>
       <p>Tu peux :</p>
       <ul>
-        <li><strong>Refuser</strong> (ignore simplement le mail). C'est probablement la bonne décision dans 95% des cas — c'est exactement pour ça que {user_name} t'a choisi(e).</li>
+        <li><strong>Refuser</strong> (ignore simplement le mail). C’est probablement la bonne décision dans 95 % des cas. C’est exactement pour ça que {user_name} t’a choisi(e).</li>
         <li><strong>Donner le code</strong> si tu juges que la situation le justifie. Le code donne 24h de déblocage, puis le filtre se réactive.</li>
       </ul>
 
@@ -117,7 +147,7 @@ def send_setup_email(api_key: str, from_email: str, friend_email: str,
 
 def send_rotation_email(api_key: str, from_email: str, friend_email: str,
                         friend_name: str, user_name: str, code: str) -> bool:
-    subject = f"NovaBlock — Nouveau code hebdomadaire pour {user_name}"
+    subject = f"Nouveau code hebdomadaire NovaBlock pour {user_name}"
     html = f"""
     <div style="font-family: -apple-system, system-ui, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1a1a1a;">
       <h2 style="color: #d63031;">Nouveau code hebdomadaire</h2>

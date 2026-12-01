@@ -1,3 +1,10 @@
+# NovaBlock v1.0.39
+
+- L’écran principal affiche l’adresse du contact principal et celle du contact de secours.
+- Chaque contact enregistré peut recevoir le code lors d’une demande de déblocage. Le code en cours reste requis pour modifier les contacts.
+- La mise à jour conserve les réglages de chaque PC. Les contacts peuvent être configurés séparément sur chaque installation Windows.
+- Les libellés de l’interface et les e-mails concernés ont été simplifiés.
+
 # NovaBlock v1.0.38 — contrôle du pare-feu indépendant de la langue
 
 Sur certains PC, un ancien binaire pouvait chercher `Enabled: Yes` dans la sortie de Windows et conclure que les règles manquaient quand le système affichait `Activé : Oui`. Il recréait alors les 78 règles à chaque cycle de surveillance.

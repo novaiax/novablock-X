@@ -36,8 +36,7 @@ class StatusWindow(BaseStatusWindow):
                 daemon=True,
             ).start()
 
-        # BaseStatusWindow.__init__ initially centers the legacy 520x480 size.
-        # Override it once here and never resize again during refresh.
+        # Set the compact window size once, outside the refresh callback.
         _center(self.root, self.WIDTH, self.HEIGHT)
         self.root.resizable(False, False)
 
@@ -63,16 +62,18 @@ class StatusWindow(BaseStatusWindow):
         )
         self.recovery_lbl.pack(fill="x")
 
+        self._build_contacts(outer, wraplength=550)
+
         unlock_row = tk.Frame(outer, bg=BG)
         unlock_row.pack(fill="x", pady=(0, 5))
         self.unlock_btn = tk.Button(
-            unlock_row, text="Demander le code à mon ami",
+            unlock_row, text="Demander un code de déblocage",
             font=FONT_SM, bg=PRIMARY, fg="white", relief="flat",
             padx=10, pady=7, command=self._request_unlock,
         )
         self.unlock_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
         self.enter_btn = tk.Button(
-            unlock_row, text="J'ai le code — débloquer 24h",
+            unlock_row, text="Saisir le code pour débloquer 24 h",
             font=FONT_SM, bg="#fdcb6e", fg=ACCENT, relief="flat",
             padx=10, pady=7, command=self._enter_code,
         )
@@ -135,7 +136,7 @@ class StatusWindow(BaseStatusWindow):
         )
         self.add_site_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
         self.remove_site_btn = tk.Button(
-            site_actions, text="− Retirer (code requis)",
+            site_actions, text="Retirer (code requis)",
             font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat",
             padx=10, pady=5, command=self._remove_custom_site,
         )
@@ -203,6 +204,7 @@ class StatusWindow(BaseStatusWindow):
             self._refresh_job = None
 
         cfg = config.load()
+        self._refresh_contacts(cfg)
         if not cfg.get("install_ts"):
             self.status_lbl.config(text="Non installé", fg=PRIMARY)
             return
@@ -211,7 +213,7 @@ class StatusWindow(BaseStatusWindow):
                  "⚠ Relance rapide indisponible : service arrêté ou bloqué par Windows."
         )
         if cfg.get("_config_unreadable"):
-            self.status_lbl.config(text="⚠ Configuration illisible — filtre maintenu", fg=PRIMARY)
+            self.status_lbl.config(text="⚠ Configuration illisible. Filtre maintenu.", fg=PRIMARY)
             self.stats_lbl.config(text="La configuration doit être réparée avant toute modification.")
             self._refresh_custom_sites_panel()
             self._refresh_job = self.root.after(5000, self._refresh)

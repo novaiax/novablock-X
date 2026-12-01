@@ -1,17 +1,23 @@
 import json
 import logging
+import re
 import subprocess
+import threading
 import time
 from typing import Any
 from urllib.parse import urlsplit
 
 from .crypto import encrypt_machine, decrypt_machine, verify_code as _verify_hash
-from . import trusted_clock
+from . import crypto, trusted_clock
 from .paths import (CONFIG_FILE, LOGON_TASK_NAME, PROGRAM_DATA, TASK_NAME,
                     WINDOWS_HOSTS, BLOCK_MARKER_START, ensure_dirs)
 
 log = logging.getLogger("novablock.config")
 _corrupt_warning_emitted = False
+_code_settings_lock = threading.RLock()
+
+CONTACT_FIELDS = ("friend_name", "friend_email", "backup_friend_name", "backup_friend_email")
+EDITABLE_SETTINGS = (*CONTACT_FIELDS, "user_name", "machine_name", "resend_api_key", "from_email")
 
 
 # Sites intentionally excluded from user-defined popup monitoring.
@@ -45,6 +51,8 @@ DEFAULTS: dict[str, Any] = {
     "version": 1,
     "friend_email": "",
     "friend_name": "",
+    "backup_friend_email": "",
+    "backup_friend_name": "",
     "user_email": "",
     "user_name": "",
     "code_hash": "",
@@ -248,6 +256,47 @@ def get_custom_urls() -> list[str]:
     return []
 
 
+def trusted_contacts(cfg: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return (email, name) pairs in primary then backup order."""
+    contacts = []
+    seen = set()
+    for prefix in ("friend", "backup_friend"):
+        address = cfg.get(f"{prefix}_email", "").strip()
+        if address and address.casefold() not in seen:
+            contacts.append((address, cfg.get(f"{prefix}_name", "").strip()))
+            seen.add(address.casefold())
+    return contacts
+
+
+def update_contact_settings(updates: dict[str, str], *, code: str | None = None) -> bool:
+    if updates.keys() - set(EDITABLE_SETTINGS):
+        raise ValueError("Paramètre inconnu.")
+    with _code_settings_lock:
+        cfg = load()
+        if cfg.get("_config_unreadable"):
+            raise ValueError("La configuration protégée est illisible.")
+
+        changes_contacts = any(
+            key in updates and updates[key] != cfg.get(key, "") for key in CONTACT_FIELDS
+        )
+        if changes_contacts:
+            if not code or not verify_current_code(code, cfg):
+                return False
+            primary = updates.get("friend_email", cfg.get("friend_email", ""))
+            backup = updates.get("backup_friend_email", cfg.get("backup_friend_email", ""))
+            if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+", primary):
+                raise ValueError("Renseigne l’adresse e-mail du contact principal.")
+            if backup and not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+", backup):
+                raise ValueError("Vérifie l’adresse e-mail du contact de secours.")
+            if primary.casefold() == backup.casefold():
+                raise ValueError("Les deux contacts doivent avoir des adresses différentes.")
+            if (primary, backup) != (cfg.get("friend_email", ""), cfg.get("backup_friend_email", "")):
+                cfg["code_hash"] = crypto.hash_code(crypto.generate_unlock_code())
+        cfg.update(updates)
+        save(cfg)
+        return True
+
+
 def needs_code_rotation() -> bool:
     cfg = load()
     if cfg.get("_config_unreadable"):
@@ -278,11 +327,16 @@ def verify_current_code(plain: str, cfg: dict[str, Any] | None = None) -> bool:
     return _verify_hash(plain, cfg.get("code_hash", ""))
 
 
-def update_code_hash(new_hash: str) -> None:
-    cfg = load()
-    cfg["code_hash"] = new_hash
-    cfg["code_rotation_ts"] = int(trusted_clock.verified_now())
-    save(cfg)
+def update_code_hash(new_hash: str, *, expected_contacts: list[tuple[str, str]] | None = None) -> bool:
+    timestamp = int(trusted_clock.verified_now())
+    with _code_settings_lock:
+        cfg = load().copy()
+        if expected_contacts is not None and trusted_contacts(cfg) != expected_contacts:
+            return False
+        cfg["code_hash"] = new_hash
+        cfg["code_rotation_ts"] = timestamp
+        save(cfg)
+        return True
 
 
 def start_uninstall_cooldown() -> int:
@@ -327,6 +381,10 @@ def load() -> dict[str, Any]:
         blob = CONFIG_FILE.read_bytes()
         raw = decrypt_machine(blob)
         data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or any(
+            key in data and not isinstance(data[key], str) for key in CONTACT_FIELDS
+        ):
+            raise ValueError("invalid contact configuration")
         merged = DEFAULTS.copy()
         merged.update(data)
         return merged
@@ -429,12 +487,13 @@ def revoke_temp_unlock() -> None:
 
 
 def record_unlock_request() -> int:
-    cfg = load()
-    now = int(time.time())
-    cfg.setdefault("unlock_requests", []).append(now)
-    cfg["unlock_requests"] = [t for t in cfg["unlock_requests"] if now - t < 30 * 24 * 3600]
-    save(cfg)
-    return count_requests_last_week(cfg)
+    with _code_settings_lock:
+        cfg = load()
+        now = int(time.time())
+        requests = cfg.get("unlock_requests", [])
+        cfg["unlock_requests"] = [t for t in requests if now - t < 30 * 24 * 3600] + [now]
+        save(cfg)
+        return count_requests_last_week(cfg)
 
 
 def count_requests_last_week(cfg: dict[str, Any] | None = None) -> int:
