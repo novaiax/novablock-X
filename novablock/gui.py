@@ -236,6 +236,9 @@ class SetupWizard:
             tk.Label(panel, text=description, font=FONT_SM, fg=MUTED, bg=theme.PAPER,
                      wraplength=560, justify="left").pack(anchor="w", pady=(0, 8))
 
+        tk.Label(self.container, text='Un administrateur Windows garde la main sur le PC. NovaBlock aide à tenir ton engagement en confiant le code de déblocage à une personne de confiance.', font=FONT_SM,
+                 fg=MUTED, bg=BG, justify="left", wraplength=620).pack(anchor="w", pady=(16, 0))
+
         self._nav(on_next=self._next, next_label="Commencer", show_back=False)
 
     # ---------- step 2: Resend ----------
