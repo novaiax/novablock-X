@@ -221,7 +221,7 @@ class SetupWizard:
 
     def _step_welcome(self) -> None:
         self._header("Configurer ta protection",
-                     "Choisis ce que NovaBlock bloque et la personne qui recevra tes codes.")
+                     "Active le blocage sur ce PC et désigne la personne qui recevra tes codes.")
 
         panel = tk.Frame(self.container, bg=theme.PAPER, padx=20, pady=14,
                          highlightbackground=theme.LINE, highlightthickness=1)
@@ -235,9 +235,6 @@ class SetupWizard:
                      bg=theme.PAPER).pack(anchor="w", pady=(8, 2))
             tk.Label(panel, text=description, font=FONT_SM, fg=MUTED, bg=theme.PAPER,
                      wraplength=560, justify="left").pack(anchor="w", pady=(0, 8))
-
-        tk.Label(self.container, text='Un administrateur Windows garde la main sur le PC. NovaBlock aide à tenir ton engagement en confiant le code de déblocage à une personne de confiance.', font=FONT_SM,
-                 fg=MUTED, bg=BG, justify="left", wraplength=620).pack(anchor="w", pady=(16, 0))
 
         tk.Label(self.container, text='Un administrateur Windows garde la main sur le PC. NovaBlock aide à tenir ton engagement en confiant le code de déblocage à une personne de confiance.', font=FONT_SM,
                  fg=MUTED, bg=BG, justify="left", wraplength=620).pack(anchor="w", pady=(16, 0))
