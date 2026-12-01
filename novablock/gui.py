@@ -236,13 +236,6 @@ class SetupWizard:
             "  • Pour désinstaller : cooldown obligatoire de 7 jours, puis code requis."
         )).pack(anchor="w")
 
-        tk.Label(self.container, text="Limites honnêtes", font=FONT_MD, fg=ACCENT, bg=BG).pack(anchor="w", pady=(14, 4))
-        tk.Label(self.container, justify="left", wraplength=640, fg=MUTED, bg=BG, font=FONT_SM, text=(
-            "Un user admin déterminé peut booter en Safe Mode et désactiver le service. "
-            "Aucun bloqueur userland ne peut empêcher ça. L'objectif est de rendre le contournement "
-            "assez chiant pour qu'un moment de faiblesse abandonne, pas de bloquer un attaquant motivé."
-        )).pack(anchor="w")
-
         warn = tk.Label(
             self.container, font=FONT_SM, fg=PRIMARY, bg=BG, justify="left", wraplength=640,
             text="⚠️  Une fois installé, désinstaller prend 7 jours minimum. C'est volontaire."
