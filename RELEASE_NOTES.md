@@ -1,3 +1,9 @@
+# NovaBlock v1.0.40
+
+Un seul exécutable pour installer NovaBlock ou préparer une mise à jour. Il embarque le composant de récupération. Sur une installation existante dans un emplacement protégé, le remplacement s’effectue au prochain redémarrage normal de Windows.
+
+L’écran principal, l’assistant et les alertes adoptent la nouvelle interface et le logo rouge de NovaBlock.
+
 # NovaBlock v1.0.39
 
 - L’écran principal affiche l’adresse du contact principal et celle du contact de secours.

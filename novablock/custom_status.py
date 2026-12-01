@@ -4,7 +4,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from . import config, recovery, trusted_clock
+from . import config, recovery, theme, trusted_clock
 from .gui import (
     StatusWindow as BaseStatusWindow,
     CodeDialog, _verify_code_with_time,
@@ -16,8 +16,8 @@ from .monitor import HAS_UIA
 class StatusWindow(BaseStatusWindow):
     """Stable fixed-size main window; no cumulative resizing on refresh."""
 
-    WIDTH = 620
-    HEIGHT = 700
+    WIDTH = 880
+    HEIGHT = 645
 
     def _build(self) -> None:
         # Move <=1.0.31 custom entries to popup-only storage before anything
@@ -36,139 +36,95 @@ class StatusWindow(BaseStatusWindow):
                 daemon=True,
             ).start()
 
-        # Set the compact window size once, outside the refresh callback.
+        theme.install_styles(self.root)
         _center(self.root, self.WIDTH, self.HEIGHT)
-        self.root.resizable(False, False)
 
-        outer = tk.Frame(self.root, bg=BG, padx=22, pady=18)
-        outer.pack(fill="both", expand=True)
-
-        top = tk.Frame(outer, bg=BG)
-        top.pack(fill="x")
-        tk.Label(top, text="NovaBlock", font=FONT_LG,
-                 fg=PRIMARY, bg=BG).pack(side="left")
-        self.status_lbl = tk.Label(top, text="", font=FONT_MD,
-                                   fg=ACCENT, bg=BG)
+        header = tk.Frame(self.root, bg=theme.HEADER, padx=26, pady=18)
+        header.pack(fill="x")
+        theme.brand_mark(header, size=48).pack(side="left", padx=(0, 12))
+        tk.Label(header, text="NovaBlock", font=theme.FONT_LG,
+                 fg=theme.PAPER, bg=theme.HEADER).pack(side="left")
+        self.status_lbl = tk.Label(header, text="", font=theme.FONT_LABEL,
+                                   fg=theme.INK, bg=theme.PAPER, padx=12, pady=6)
         self.status_lbl.pack(side="right")
 
-        self.stats_lbl = tk.Label(
-            outer, text="", font=("Segoe UI", 9), fg=MUTED, bg=BG,
-            justify="left", anchor="w",
-        )
-        self.stats_lbl.pack(fill="x", pady=(5, 10))
-        self.recovery_lbl = tk.Label(
-            outer, text="", font=("Segoe UI", 9), fg=PRIMARY, bg=BG,
-            anchor="w", justify="left", wraplength=550,
-        )
-        self.recovery_lbl.pack(fill="x")
+        body = tk.Frame(self.root, bg=BG, padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=2)
+        body.rowconfigure(1, weight=1)
 
-        self._build_contacts(outer, wraplength=550)
+        self.stats_lbl = tk.Label(body, text="", font=FONT_SM, fg=MUTED, bg=BG,
+                                  justify="left", anchor="w", wraplength=800)
+        self.stats_lbl.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 12))
 
-        unlock_row = tk.Frame(outer, bg=BG)
-        unlock_row.pack(fill="x", pady=(0, 5))
-        self.unlock_btn = tk.Button(
-            unlock_row, text="Demander un code de déblocage",
-            font=FONT_SM, bg=PRIMARY, fg="white", relief="flat",
-            padx=10, pady=7, command=self._request_unlock,
-        )
-        self.unlock_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        self.enter_btn = tk.Button(
-            unlock_row, text="Saisir le code pour débloquer 24 h",
-            font=FONT_SM, bg="#fdcb6e", fg=ACCENT, relief="flat",
-            padx=10, pady=7, command=self._enter_code,
-        )
-        self.enter_btn.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        left = tk.Frame(body, bg=theme.PAPER, padx=16, pady=16,
+                        highlightthickness=1, highlightbackground=theme.LINE)
+        left.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
+        self._build_contacts(left, wraplength=270, background=theme.PAPER)
 
-        self.settings_btn = tk.Button(
-            outer, text="⚙  Modifier mes infos",
-            font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat",
-            padx=10, pady=5, command=self._open_settings,
-        )
-        self.settings_btn.pack(fill="x", pady=(0, 9))
+        self.unlock_btn = theme.button(left, "Demander un code", self._request_unlock, kind="Primary")
+        self.unlock_btn.pack(fill="x", pady=(12, 4))
+        self.enter_btn = theme.button(left, "Saisir le code", self._enter_code)
+        self.enter_btn.pack(fill="x", pady=4)
+        self.settings_btn = theme.button(left, "Mes réglages", self._open_settings)
+        self.settings_btn.pack(fill="x", pady=4)
 
-        ttk.Separator(outer).pack(fill="x", pady=(2, 9))
-
-        panel = tk.Frame(
-            outer, bg="white", padx=13, pady=11,
-            highlightbackground="#dfe6e9", highlightthickness=1,
-        )
-        panel.pack(fill="x")
-
-        head = tk.Frame(panel, bg="white")
+        panel = tk.Frame(body, bg=theme.PAPER, padx=18, pady=16,
+                         highlightthickness=1, highlightbackground=theme.LINE)
+        panel.grid(row=1, column=1, sticky="nsew")
+        head = tk.Frame(panel, bg=theme.PAPER)
         head.pack(fill="x")
-        tk.Label(head, text="Sites personnels surveillés pour popup",
-                 font=("Segoe UI", 11, "bold"), fg=ACCENT,
-                 bg="white").pack(side="left")
+        tk.Label(head, text="Sites surveillés", font=theme.FONT_LG,
+                 fg=ACCENT, bg=theme.PAPER).pack(side="left")
         self.custom_count_lbl = tk.Label(head, text="", font=FONT_SM,
-                                         fg=MUTED, bg="white")
+                                         fg=MUTED, bg=theme.PAPER)
         self.custom_count_lbl.pack(side="right")
 
-        engine_text = (
-            "Navigation réelle uniquement • saisie/texte ignorés • contrôle ~100 ms"
-            if HAS_UIA else
-            "Détection URL réelle indisponible sur ce PC"
-        )
-        self.custom_engine_lbl = tk.Label(
-            panel, text=engine_text, font=("Segoe UI", 9),
-            fg=MUTED, bg="white", justify="left",
-        )
-        self.custom_engine_lbl.pack(anchor="w", pady=(2, 7))
+        label = "Un avertissement apparaît à l’ouverture d’un site surveillé." if HAS_UIA else \
+                "La détection de navigation est indisponible sur ce PC."
+        self.custom_engine_lbl = tk.Label(panel, text=label, font=FONT_SM,
+                                          fg=MUTED, bg=theme.PAPER, wraplength=420,
+                                          justify="left")
+        self.custom_engine_lbl.pack(anchor="w", pady=(4, 14))
 
-        list_wrap = tk.Frame(panel, bg="white")
-        list_wrap.pack(fill="x")
+        list_wrap = tk.Frame(panel, bg=theme.PAPER)
+        list_wrap.pack(fill="both", expand=True)
         self.custom_sites_list = tk.Listbox(
-            list_wrap, height=5, font=("Consolas", 9),
-            relief="solid", bd=1, activestyle="none",
-            selectmode="browse", exportselection=False,
+            list_wrap, height=6, font=FONT_SM, bg=BG, fg=ACCENT,
+            selectbackground=theme.HEADER, selectforeground=theme.PAPER,
+            highlightthickness=1, highlightbackground=theme.LINE,
+            activestyle="none", relief="flat", bd=0, selectmode="browse", exportselection=False,
         )
-        scrollbar = tk.Scrollbar(list_wrap, orient="vertical",
-                                 command=self.custom_sites_list.yview)
-        self.custom_sites_list.configure(yscrollcommand=scrollbar.set)
-        self.custom_sites_list.pack(side="left", fill="x", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        scrollbar = ttk.Scrollbar(list_wrap, orient="vertical", command=self.custom_sites_list.yview)
+        def update_scrollbar(first: str, last: str):
+            scrollbar.set(first, last)
+            if float(first) == 0 and float(last) == 1:
+                scrollbar.pack_forget()
+            elif not scrollbar.winfo_manager():
+                scrollbar.pack(side="right", fill="y")
+        self.custom_sites_list.configure(yscrollcommand=update_scrollbar)
+        self.custom_sites_list.pack(side="left", fill="both", expand=True)
 
-        site_actions = tk.Frame(panel, bg="white")
-        site_actions.pack(fill="x", pady=(8, 0))
-        self.add_site_btn = tk.Button(
-            site_actions, text="+ Ajouter un site popup",
-            font=FONT_SM, bg="#74b9ff", fg="white", relief="flat",
-            padx=10, pady=5, command=self._add_custom_site,
-        )
-        self.add_site_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        self.remove_site_btn = tk.Button(
-            site_actions, text="Retirer (code requis)",
-            font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat",
-            padx=10, pady=5, command=self._remove_custom_site,
-        )
-        self.remove_site_btn.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        site_actions = tk.Frame(panel, bg=theme.PAPER)
+        site_actions.pack(fill="x", pady=(12, 0))
+        self.add_site_btn = theme.button(site_actions, "Ajouter un site", self._add_custom_site)
+        self.add_site_btn.pack(side="left", padx=(0, 8))
+        self.remove_site_btn = theme.button(site_actions, "Retirer un site", self._remove_custom_site, kind="Quiet")
+        self.remove_site_btn.pack(side="left")
 
-        tk.Label(
-            panel,
-            text="Le popup apparaît seulement quand tu engages réellement la navigation vers un site listé.",
-            font=("Segoe UI", 8), fg=MUTED, bg="white", justify="left",
-        ).pack(anchor="w", pady=(7, 0))
+        footer = tk.Frame(self.root, bg=BG, padx=22, pady=8)
+        footer.pack(fill="x")
+        self.recovery_lbl = tk.Label(footer, text="", font=FONT_SM, fg=PRIMARY,
+                                     bg=BG, anchor="w", justify="left", wraplength=780)
+        self.recovery_lbl.pack(fill="x")
+        self.feedback_lbl = tk.Label(footer, text="", font=FONT_SM, fg=MUTED, bg=BG,
+                                     anchor="w", justify="left", wraplength=780)
+        self.feedback_lbl.pack(fill="x")
 
-        ttk.Separator(outer).pack(fill="x", pady=(11, 8))
-
-        self.uninstall_btn = tk.Button(
-            outer, text="Désinstaller NovaBlock (cooldown 7 jours)",
-            font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat",
-            padx=10, pady=5, command=self._request_uninstall,
-        )
-        self.uninstall_btn.pack(fill="x")
-
-        self.cancel_uninstall_btn = tk.Button(
-            outer, text="Annuler la désinstallation",
-            font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat",
-            padx=10, pady=5, command=self._cancel_uninstall,
-        )
-
-        self.feedback_lbl = tk.Label(
-            outer, text="", font=("Segoe UI", 9), fg=MUTED, bg=BG,
-            wraplength=560, justify="left",
-        )
-        self.feedback_lbl.pack(fill="x", pady=(7, 0))
-
+        self.uninstall_btn = theme.button(footer, "Désinstaller NovaBlock", self._request_uninstall, kind="Quiet")
+        self.uninstall_btn.pack(side="right", pady=(4, 0))
+        self.cancel_uninstall_btn = theme.button(footer, "Annuler la désinstallation", self._cancel_uninstall)
         self._refresh_job = None
 
     @staticmethod
@@ -226,7 +182,7 @@ class StatusWindow(BaseStatusWindow):
             m = (remain % 3600) // 60
             self.status_lbl.config(text=f"⚠ Débloqué {h}h{m:02d}", fg=PRIMARY)
         else:
-            self.status_lbl.config(text="🛡 Filtre actif", fg="#00b894")
+            self.status_lbl.config(text="Filtre actif", fg=theme.POSITIVE)
 
         days_active = int((time.time() - cfg["install_ts"]) // 86400)
         last_rot = cfg.get("code_rotation_ts") or cfg["install_ts"]
@@ -240,11 +196,11 @@ class StatusWindow(BaseStatusWindow):
             h = (cooldown % 86400) // 3600
             cooldown_txt = f"  •  Désinstallation : {d}j {h}h"
             if not self.cancel_uninstall_btn.winfo_manager():
-                self.cancel_uninstall_btn.pack(fill="x", pady=(5, 0))
+                self.cancel_uninstall_btn.pack(side="right", padx=(0, 8), pady=(4, 0))
         elif cooldown == -2:
             cooldown_txt = "  •  Désinstallation : heure HTTPS à vérifier"
             if not self.cancel_uninstall_btn.winfo_manager():
-                self.cancel_uninstall_btn.pack(fill="x", pady=(5, 0))
+                self.cancel_uninstall_btn.pack(side="right", padx=(0, 8), pady=(4, 0))
         else:
             self.cancel_uninstall_btn.pack_forget()
 
@@ -300,13 +256,13 @@ class StatusWindow(BaseStatusWindow):
             dlg.destroy()
             self.feedback_lbl.config(
                 text=f"✓ {added} ajouté. Popup actif dès la prochaine navigation.",
-                fg="#00b894",
+                fg=theme.POSITIVE,
             )
             self._refresh()
 
         buttons = tk.Frame(dlg, bg=BG)
         buttons.pack(fill="x", padx=20, pady=14)
-        tk.Button(buttons, text="Annuler", font=FONT_SM, bg="#ddd", fg=ACCENT,
+        tk.Button(buttons, text="Annuler", font=FONT_SM, bg=theme.SOFT, fg=ACCENT,
                   relief="flat", padx=12, pady=6, command=dlg.destroy).pack(side="right", padx=(8, 0))
         tk.Button(buttons, text="Ajouter", font=FONT_SM, bg=PRIMARY, fg="white",
                   relief="flat", padx=12, pady=6, command=_add).pack(side="right")
@@ -369,14 +325,14 @@ class StatusWindow(BaseStatusWindow):
                     removed.append(value)
             dlg.destroy()
             if removed:
-                self.feedback_lbl.config(text=f"✓ Retirés : {', '.join(removed)}", fg="#00b894")
+                self.feedback_lbl.config(text=f"✓ Retirés : {', '.join(removed)}", fg=theme.POSITIVE)
             else:
                 self.feedback_lbl.config(text="Aucune règle sélectionnée.", fg=MUTED)
             self._refresh()
 
         buttons = tk.Frame(dlg, bg=BG)
         buttons.pack(fill="x", padx=20, pady=14)
-        tk.Button(buttons, text="Annuler", font=FONT_SM, bg="#ddd", fg=ACCENT,
+        tk.Button(buttons, text="Annuler", font=FONT_SM, bg=theme.SOFT, fg=ACCENT,
                   relief="flat", padx=12, pady=6, command=dlg.destroy).pack(side="right", padx=(8, 0))
         tk.Button(buttons, text="Retirer", font=FONT_SM, bg=PRIMARY, fg="white",
                   relief="flat", padx=12, pady=6, command=_remove).pack(side="right")

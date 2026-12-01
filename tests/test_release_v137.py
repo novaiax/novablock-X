@@ -141,17 +141,12 @@ class ReleaseV137Tests(unittest.TestCase):
         self.assertIn("inputs.publish_release == true", wf)
         self.assertNotIn("gh api -X DELETE", wf)
 
-        package = wf[wf.index("- name: Package tools and checksums") : wf.index("- uses: actions/upload-artifact@v4")]
-        self.assertIn("$safeTools = @(", package)
-        self.assertNotIn("Copy-Item outils/*", package)
-        listed = set(re.findall(r"^\s+'([^']+)'", package, flags=re.MULTILINE))
-        self.assertEqual(listed, {
-            "LISEZ-MOI.txt",
-            "REACTIVATE.bat", "REACTIVATE.ps1", "REPARE_INTERNET.ps1",
-            "MESURE_BOOT.ps1", "unstick_sockets.bat", "unstick_sockets.ps1",
-            "whitelist_site.bat", "whitelist_site.ps1",
-            "update.bat",
-        })
+        publication = wf[wf.index("- name: Publish complete release"):]
+        self.assertIn("dist-release/NovaBlock.exe", publication)
+        self.assertNotIn("dist-release/update.bat", publication)
+        self.assertNotIn("dist-release/update.exe", publication)
+        self.assertNotIn("NovaBlock-Outils.zip", publication)
+        self.assertLess(wf.index("Build the bundled recovery component"), wf.index("Compile NovaBlock.exe"))
         self.assertNotIn("rollback_1.33.exe", wf)
 
     def test_docs_keep_downloads_and_release_gate(self):
@@ -159,7 +154,7 @@ class ReleaseV137Tests(unittest.TestCase):
         notes = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
 
         self.assertIn("https://github.com/novaiax/novablock-X/releases/latest/download/NovaBlock.exe", readme)
-        self.assertIn("https://github.com/novaiax/novablock-X/releases/latest/download/update.bat", readme)
+        self.assertNotIn("https://github.com/novaiax/novablock-X/releases/latest/download/update.bat", readme)
         self.assertIn("78 règles", notes)
         self.assertIn("publication manuelle", notes)
 

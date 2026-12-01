@@ -68,6 +68,14 @@ def run(report_path: str) -> int:
         if helper.is_file():
             probe = subprocess.run([str(helper), "--probe"], timeout=10, capture_output=True)
             checks["neutral_relay_probe"] = probe.returncode == 0
+        if getattr(sys, "frozen", False):
+            resources = Path(sys._MEIPASS)
+            bundled = resources / "update.exe"
+            checks["bundled_recovery_present"] = bundled.is_file()
+            checks["brand_asset_present"] = (resources / "assets" / "novablock-mark.png").is_file()
+            if bundled.is_file():
+                probe = subprocess.run([str(bundled), "--probe"], timeout=10, capture_output=True)
+                checks["bundled_recovery_probe"] = probe.returncode == 0
         old_name = single_instance.MUTEX_NAME
         single_instance.MUTEX_NAME = "Local\\NovaBlock_ReleaseTest_" + uuid.uuid4().hex
         try:

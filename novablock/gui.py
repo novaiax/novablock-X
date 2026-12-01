@@ -11,6 +11,7 @@ from typing import Optional
 import requests
 
 from . import config, crypto, mailer, blocker, persistence, browser_policies, trusted_clock
+from . import theme
 
 log = logging.getLogger("novablock.gui")
 
@@ -77,16 +78,16 @@ def _scaling_factor() -> float:
 
 _SCALE = _scaling_factor()
 
-PRIMARY = "#d63031"
-ACCENT = "#2d3436"
-BG = "#fafafa"
-MUTED = "#636e72"
+PRIMARY = theme.PRIMARY
+ACCENT = theme.INK
+BG = theme.BG
+MUTED = theme.MUTED
 
 # Fonts auto-scale (tk uses points, but on high-DPI screens we still want
 # slightly larger text relative to UI element sizing)
-FONT_LG = ("Segoe UI", 18, "bold")
-FONT_MD = ("Segoe UI", 12)
-FONT_SM = ("Segoe UI", 10)
+FONT_LG = theme.FONT_LG
+FONT_MD = theme.FONT_MD
+FONT_SM = theme.FONT_SM
 FONT_MONO = ("Consolas", 14)
 
 
@@ -138,7 +139,8 @@ class SetupWizard:
         self.root = tk.Tk()
         self.root.title("Installation de NovaBlock")
         self.root.configure(bg=BG)
-        _center(self.root, 720, 740)
+        theme.install_styles(self.root)
+        _center(self.root, 760, 800)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.completed = False
         self.step = 1
@@ -157,6 +159,11 @@ class SetupWizard:
             "machine_name": default_machine,
         }
 
+        header = tk.Frame(self.root, bg=theme.HEADER, padx=30, pady=14)
+        header.pack(fill="x")
+        theme.brand_mark(header).pack(side="left", padx=(0, 12))
+        tk.Label(header, text="Installer NovaBlock", font=FONT_LG,
+                 fg=theme.PAPER, bg=theme.HEADER).pack(side="left")
         self.container = tk.Frame(self.root, bg=BG)
         self.container.pack(fill="both", expand=True, padx=32, pady=20)
         self._render()
@@ -181,31 +188,25 @@ class SetupWizard:
             self._step_done()
 
     def _header(self, title: str, subtitle: str = "") -> None:
-        tk.Label(self.container, text="NovaBlock", font=FONT_LG, fg=PRIMARY, bg=BG).pack(anchor="w")
-        tk.Label(self.container, text=f"Étape {self.step}/4 · {title}",
-                 font=FONT_MD, fg=ACCENT, bg=BG).pack(anchor="w", pady=(2, 0))
+        tk.Label(self.container, text=title, font=theme.FONT_HERO,
+                 fg=ACCENT, bg=BG).pack(anchor="w")
+        tk.Label(self.container, text=f"Étape {self.step} sur 4", font=FONT_SM,
+                 fg=MUTED, bg=BG).pack(anchor="w", pady=(1, 8))
         if subtitle:
-            tk.Label(self.container, text=subtitle, font=FONT_SM, fg=MUTED, bg=BG,
-                     justify="left", wraplength=640).pack(anchor="w", pady=(2, 14))
-        else:
-            tk.Frame(self.container, bg=BG, height=10).pack()
+            tk.Label(self.container, text=subtitle, font=FONT_MD, fg=MUTED, bg=BG,
+                     justify="left", wraplength=640).pack(anchor="w", pady=(0, 14))
 
     def _nav(self, on_next, next_label: str = "Suivant",
              show_back: bool = True, next_enabled: bool = True) -> None:
         bar = tk.Frame(self.container, bg=BG)
-        bar.pack(fill="x", side="bottom", pady=(20, 0))
-        nb = tk.Button(bar, text=next_label, font=FONT_MD,
-                       bg=PRIMARY if next_enabled else "#aaa", fg="white",
-                       relief="flat", padx=18, pady=8,
-                       command=on_next,
-                       state="normal" if next_enabled else "disabled")
-        nb.pack(side="right")
+        bar.pack(fill="x", side="bottom", pady=(16, 0))
+        primary = theme.button(bar, next_label, on_next, kind="Primary")
+        if not next_enabled:
+            primary.state(["disabled"])
+        primary.pack(side="right")
         if show_back:
-            tk.Button(bar, text="Précédent", font=FONT_MD, bg="#ddd", fg=ACCENT,
-                      relief="flat", padx=14, pady=8,
-                      command=self._back).pack(side="right", padx=(0, 8))
-        tk.Button(bar, text="Annuler", font=FONT_SM, bg=BG, fg=MUTED,
-                  relief="flat", command=self._on_close).pack(side="left")
+            theme.button(bar, "Précédent", self._back).pack(side="right", padx=(0, 8))
+        theme.button(bar, "Annuler", self._on_close, kind="Quiet").pack(side="left")
 
     def _back(self) -> None:
         if self.step > 1:
@@ -219,35 +220,21 @@ class SetupWizard:
     # ---------- step 1: welcome ----------
 
     def _step_welcome(self) -> None:
-        self._header(
-            "Bienvenue",
-            "NovaBlock est un bloqueur de contenu adulte avec accountability partner. "
-                "Très chiant à contourner, et c'est volontaire.",
-        )
+        self._header("Configurer ta protection",
+                     "Choisis ce que NovaBlock bloque et la personne qui recevra tes codes.")
 
-        tk.Label(self.container, text="Comment ça marche", font=FONT_MD, fg=ACCENT, bg=BG).pack(anchor="w", pady=(8, 4))
-        tk.Label(self.container, justify="left", wraplength=640, fg=ACCENT, bg=BG, font=FONT_SM, text=(
-            "  • L'app génère un code de 25 caractères. Tu ne le vois jamais.\n"
-            "  • Le code est envoyé par email à un ami de confiance que tu désignes.\n"
-            "  • L'app bloque les domaines adultes (DNS Cloudflare Family + hosts file ~50 000 domaines).\n"
-            "  • Si tu essayes d'accéder à un site adulte, l'app affiche un popup plein écran qui bloque.\n"
-            "  • Pour débloquer 24h : ton ami doit te donner le code (un email lui est envoyé).\n"
-            "  • Le code change automatiquement tous les 7 jours.\n"
-            "  • Pour désinstaller : cooldown obligatoire de 7 jours, puis code requis."
-        )).pack(anchor="w")
-
-        tk.Label(self.container, text="Limites honnêtes", font=FONT_MD, fg=ACCENT, bg=BG).pack(anchor="w", pady=(14, 4))
-        tk.Label(self.container, justify="left", wraplength=640, fg=MUTED, bg=BG, font=FONT_SM, text=(
-            "Un user admin déterminé peut booter en Safe Mode et désactiver le service. "
-            "Aucun bloqueur userland ne peut empêcher ça. L'objectif est de rendre le contournement "
-            "assez chiant pour qu'un moment de faiblesse abandonne, pas de bloquer un attaquant motivé."
-        )).pack(anchor="w")
-
-        warn = tk.Label(
-            self.container, font=FONT_SM, fg=PRIMARY, bg=BG, justify="left", wraplength=640,
-            text="⚠️  Une fois installé, désinstaller prend 7 jours minimum. C'est volontaire."
-        )
-        warn.pack(anchor="w", pady=(20, 0))
+        panel = tk.Frame(self.container, bg=theme.PAPER, padx=20, pady=14,
+                         highlightbackground=theme.LINE, highlightthickness=1)
+        panel.pack(fill="x", pady=(10, 0))
+        for title, description in (
+            ("Blocage", "NovaBlock filtre les sites adultes. Tu peux aussi surveiller des sites de ton choix."),
+            ("Contact de confiance", "Ton contact reçoit le code nécessaire pour débloquer NovaBlock pendant 24 h."),
+            ("Désinstallation", "Elle demande un délai de sept jours, puis un code valide."),
+        ):
+            tk.Label(panel, text=title, font=theme.FONT_LABEL, fg=ACCENT,
+                     bg=theme.PAPER).pack(anchor="w", pady=(8, 2))
+            tk.Label(panel, text=description, font=FONT_SM, fg=MUTED, bg=theme.PAPER,
+                     wraplength=560, justify="left").pack(anchor="w", pady=(0, 8))
 
         self._nav(on_next=self._next, next_label="Commencer", show_back=False)
 
@@ -257,7 +244,7 @@ class SetupWizard:
         self._header(
             "Configuration Resend (envoi des emails)",
             "NovaBlock utilise Resend pour envoyer le code et les notifications. "
-            "Tu as besoin d'un compte Resend gratuit (3000 emails/mois)."
+            "Renseigne ton compte Resend pour activer les e-mails de NovaBlock."
         )
 
         steps = tk.Frame(self.container, bg=BG)
@@ -306,7 +293,7 @@ class SetupWizard:
         action = tk.Frame(self.container, bg=BG)
         action.pack(fill="x", pady=(12, 0))
         self.test_btn = tk.Button(action, text="Tester la clé API", font=FONT_SM,
-                                  bg="#dfe6e9", fg=ACCENT, relief="flat", padx=12, pady=6,
+                                  bg=theme.SOFT, fg=ACCENT, relief="flat", padx=12, pady=6,
                                   command=self._test_api)
         self.test_btn.pack(side="left")
         self.test_lbl = tk.Label(action, text="", font=FONT_SM, bg=BG)
@@ -336,7 +323,7 @@ class SetupWizard:
                     text="✗ Clé invalide", fg=PRIMARY))
             elif r.status_code in (200, 401, 422):
                 self.root.after(0, lambda: self.test_lbl.config(
-                    text="✓ Clé valide", fg="#00b894"))
+                    text="✓ Clé valide", fg=theme.POSITIVE))
             else:
                 self.root.after(0, lambda: self.test_lbl.config(
                     text=f"? Réponse inattendue ({r.status_code})", fg=MUTED))
@@ -399,7 +386,7 @@ class SetupWizard:
         action = tk.Frame(self.container, bg=BG)
         action.pack(fill="x", pady=(14, 0))
         self.test_email_btn = tk.Button(action, text="Envoyer un email de test à mon ami",
-                                        font=FONT_SM, bg="#dfe6e9", fg=ACCENT,
+                                        font=FONT_SM, bg=theme.SOFT, fg=ACCENT,
                                         relief="flat", padx=12, pady=6,
                                         command=self._test_email)
         self.test_email_btn.pack(side="left")
@@ -436,7 +423,7 @@ class SetupWizard:
                           "E-mail de test NovaBlock", html)
         if ok:
             self.root.after(0, lambda: self.test_email_lbl.config(
-                text=f"✓ Email envoyé à {to}", fg="#00b894"))
+                text=f"✓ Email envoyé à {to}", fg=theme.POSITIVE))
         else:
             err = mailer.get_last_error()
             hint = ""
@@ -516,7 +503,7 @@ class SetupWizard:
                                      bg=PRIMARY, fg="white", relief="flat", padx=18, pady=8,
                                      command=self._install)
         self.install_btn.pack(side="right")
-        tk.Button(bar, text="Précédent", font=FONT_MD, bg="#ddd", fg=ACCENT,
+        tk.Button(bar, text="Précédent", font=FONT_MD, bg=theme.SOFT, fg=ACCENT,
                   relief="flat", padx=14, pady=8,
                   command=self._back).pack(side="right", padx=(0, 8))
         tk.Button(bar, text="Annuler", font=FONT_SM, bg=BG, fg=MUTED,
@@ -585,11 +572,12 @@ class SetupWizard:
 
     def _step_done(self) -> None:
         self._clear()
-        tk.Label(self.container, text="✓ Installation terminée",
-                 font=FONT_LG, fg="#00b894", bg=BG).pack(anchor="w", pady=(20, 8))
+        tk.Label(self.container, text="Réglages enregistrés",
+                 font=FONT_LG, fg=theme.POSITIVE, bg=BG).pack(anchor="w", pady=(20, 8))
         tk.Label(self.container, justify="left", wraplength=640, fg=ACCENT, bg=BG, font=FONT_SM, text=(
             f"Le code à 25 caractères a été envoyé à {self.data['friend_email']}.\n"
             "Demande à ton ami de confirmer la réception AVANT de fermer cette fenêtre.\n\n"
+            "La récupération automatique s’installe au premier démarrage de NovaBlock.\n\n"
             "À partir de maintenant :\n"
             "  • Le filtre est actif sur tous les navigateurs\n"
             "  • Si tu essayes d'accéder à un site adulte, l'app affiche un popup plein écran\n"
@@ -666,14 +654,14 @@ class StatusWindow:
 
         self.enter_btn = tk.Button(
             frm, text="Saisir le code pour débloquer 24 h",
-            font=FONT_MD, bg="#fdcb6e", fg=ACCENT, relief="flat", padx=12, pady=6,
+            font=FONT_MD, bg=theme.SOFT, fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._enter_code,
         )
         self.enter_btn.pack(fill="x", pady=2)
 
         self.settings_btn = tk.Button(
             frm, text="⚙  Modifier mes infos",
-            font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat", padx=12, pady=6,
+            font=FONT_SM, bg=theme.SOFT, fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._open_settings,
         )
         self.settings_btn.pack(fill="x", pady=(6, 2))
@@ -684,38 +672,38 @@ class StatusWindow:
 
         self.add_site_btn = tk.Button(
             frm, text="+ Bloquer un site (libre)",
-            font=FONT_SM, bg="#74b9ff", fg="white", relief="flat", padx=12, pady=6,
+            font=FONT_SM, bg="#146792", fg="white", relief="flat", padx=12, pady=6,
             command=self._add_custom_site,
         )
         self.add_site_btn.pack(fill="x", pady=2)
 
         self.remove_site_btn = tk.Button(
             frm, text="Retirer un site bloqué (code requis)",
-            font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat", padx=12, pady=6,
+            font=FONT_SM, bg=theme.SOFT, fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._remove_custom_site,
         )
         self.remove_site_btn.pack(fill="x", pady=2)
 
         self.uninstall_btn = tk.Button(
             frm, text="Désinstaller NovaBlock (cooldown 7 jours)",
-            font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat", padx=12, pady=6,
+            font=FONT_SM, bg=theme.SOFT, fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._request_uninstall,
         )
         self.uninstall_btn.pack(fill="x", pady=(10, 4))
 
         self.cancel_uninstall_btn = tk.Button(
             frm, text="Annuler la désinstallation",
-            font=FONT_SM, bg="#dfe6e9", fg=ACCENT, relief="flat", padx=12, pady=6,
+            font=FONT_SM, bg=theme.SOFT, fg=ACCENT, relief="flat", padx=12, pady=6,
             command=self._cancel_uninstall,
         )
 
         self.feedback_lbl = tk.Label(frm, text="", font=FONT_SM, fg=MUTED, bg=BG, wraplength=460, justify="left")
         self.feedback_lbl.pack(anchor="w", pady=(8, 0))
 
-    def _build_contacts(self, parent: tk.Misc, *, wraplength: int) -> None:
+    def _build_contacts(self, parent: tk.Misc, *, wraplength: int, background: str = BG) -> None:
         tk.Label(parent, text="Contacts de confiance", font=("Segoe UI", 10, "bold"),
-                 fg=ACCENT, bg=BG).pack(anchor="w")
-        self.contacts_lbl = tk.Label(parent, text="", font=FONT_SM, fg=ACCENT, bg=BG,
+                 fg=ACCENT, bg=background).pack(anchor="w")
+        self.contacts_lbl = tk.Label(parent, text="", font=FONT_SM, fg=ACCENT, bg=background,
                                      anchor="w", justify="left", wraplength=_scaled(wraplength))
         self.contacts_lbl.pack(fill="x", pady=(2, 8))
 
@@ -746,7 +734,7 @@ class StatusWindow:
                 fg=PRIMARY,
             )
         else:
-            self.status_lbl.config(text="🛡️  Filtre actif", fg="#00b894")
+            self.status_lbl.config(text="Filtre actif", fg=theme.POSITIVE)
 
         days_active = (time.time() - cfg["install_ts"]) // 86400
         last_rot = cfg.get("code_rotation_ts") or cfg["install_ts"]
@@ -801,7 +789,7 @@ class StatusWindow:
             if authorized:
                 config.grant_temp_unlock(24)
                 blocker.remove_full_block()
-                self.feedback_lbl.config(text="✓ Code valide. Filtre désactivé pour 24h.", fg="#00b894")
+                self.feedback_lbl.config(text="✓ Code valide. Filtre désactivé pour 24h.", fg=theme.POSITIVE)
                 self._refresh()
             else:
                 self.feedback_lbl.config(text="✗ Code incorrect.", fg=PRIMARY)
@@ -860,11 +848,12 @@ class StatusWindow:
         dlg.grab_set()
 
         # Header (top)
-        header = tk.Frame(dlg, bg=BG, padx=24, pady=16)
+        header = tk.Frame(dlg, bg=theme.HEADER, padx=24, pady=16)
         header.pack(fill="x", side="top")
-        tk.Label(header, text="Modifier mes infos", font=FONT_LG, fg=PRIMARY, bg=BG).pack(anchor="w")
+        tk.Label(header, text="Mes réglages", font=FONT_LG,
+                 fg=theme.PAPER, bg=theme.HEADER).pack(anchor="w")
         tk.Label(header, text="Le code d’un contact de confiance est requis pour modifier les contacts.",
-                 font=FONT_SM, fg=MUTED, bg=BG).pack(anchor="w")
+                 font=FONT_SM, fg=theme.SOFT, bg=theme.HEADER).pack(anchor="w")
 
         # Footer (bottom — packed FIRST after header so buttons are always visible)
         footer = tk.Frame(dlg, bg=BG, padx=24, pady=16)
@@ -904,7 +893,7 @@ class StatusWindow:
         _field("E-mail expéditeur", "from_email", 3, 1)
 
         unlock_btn = tk.Button(wrap, text="Modifier les contacts",
-                               font=FONT_SM, bg="#fdcb6e", fg=ACCENT, relief="flat",
+                               font=FONT_SM, bg=theme.SOFT, fg=ACCENT, relief="flat",
                                padx=10, pady=4)
         unlock_btn.grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 0))
 
@@ -964,13 +953,13 @@ class StatusWindow:
                 log.exception("Could not save contact settings")
                 feedback.config(text="Impossible d’enregistrer les réglages.", fg=PRIMARY)
                 return
-            feedback.config(text="✓ Infos mises à jour.", fg="#00b894")
+            feedback.config(text="✓ Infos mises à jour.", fg=theme.POSITIVE)
             dlg.after(800, dlg.destroy)
             self._refresh()
 
         tk.Button(btns, text="Enregistrer", font=FONT_MD, bg=PRIMARY, fg="white",
                   relief="flat", padx=20, pady=8, command=_save).pack(side="right")
-        tk.Button(btns, text="Annuler", font=FONT_MD, bg="#ddd", fg=ACCENT,
+        tk.Button(btns, text="Annuler", font=FONT_MD, bg=theme.SOFT, fg=ACCENT,
                   relief="flat", padx=14, pady=8, command=dlg.destroy).pack(side="right", padx=(0, 8))
 
     def _add_custom_site(self) -> None:
@@ -1047,13 +1036,13 @@ class StatusWindow:
                 except Exception as e:
                     log.exception("apply_all_browser_policies failed: %s", e)
                 msg = f"✓ {added} bloqué. Redémarre tes navigateurs pour effet immédiat."
-            self.feedback_lbl.config(text=msg, fg="#00b894")
+            self.feedback_lbl.config(text=msg, fg=theme.POSITIVE)
             dlg.destroy()
             self._refresh()
 
         btns = tk.Frame(dlg, bg=BG)
         btns.pack(fill="x", padx=20, pady=12)
-        tk.Button(btns, text="Annuler", font=FONT_SM, bg="#ddd", fg=ACCENT,
+        tk.Button(btns, text="Annuler", font=FONT_SM, bg=theme.SOFT, fg=ACCENT,
                   relief="flat", padx=12, pady=6, command=dlg.destroy).pack(side="right", padx=(8, 0))
         tk.Button(btns, text="Bloquer", font=FONT_SM, bg=PRIMARY, fg="white",
                   relief="flat", padx=12, pady=6, command=_add).pack(side="right")
@@ -1138,7 +1127,7 @@ class StatusWindow:
                         browser_policies.apply_all_browser_policies()
                     except Exception as e:
                         log.exception("apply_all_browser_policies: %s", e)
-                self.feedback_lbl.config(text=f"✓ Retirés : {', '.join(removed)}", fg="#00b894")
+                self.feedback_lbl.config(text=f"✓ Retirés : {', '.join(removed)}", fg=theme.POSITIVE)
             else:
                 self.feedback_lbl.config(text="Aucun site sélectionné.", fg=MUTED)
             dlg.destroy()
@@ -1146,7 +1135,7 @@ class StatusWindow:
 
         btns = tk.Frame(dlg, bg=BG)
         btns.pack(fill="x", padx=20, pady=12)
-        tk.Button(btns, text="Annuler", font=FONT_SM, bg="#ddd", fg=ACCENT,
+        tk.Button(btns, text="Annuler", font=FONT_SM, bg=theme.SOFT, fg=ACCENT,
                   relief="flat", padx=12, pady=6, command=dlg.destroy).pack(side="right", padx=(8, 0))
         tk.Button(btns, text="Retirer", font=FONT_SM, bg=PRIMARY, fg="white",
                   relief="flat", padx=12, pady=6, command=_remove).pack(side="right")
@@ -1184,7 +1173,7 @@ class CodeDialog:
         self.entry.focus_set()
         btns = tk.Frame(frm, bg=BG)
         btns.pack(fill="x", pady=(16, 0))
-        tk.Button(btns, text="Annuler", font=FONT_MD, bg="#ddd", fg=ACCENT,
+        tk.Button(btns, text="Annuler", font=FONT_MD, bg=theme.SOFT, fg=ACCENT,
                   relief="flat", padx=14, pady=6, command=self._cancel).pack(side="right", padx=(8, 0))
         tk.Button(btns, text="Valider", font=FONT_MD, bg=PRIMARY, fg="white",
                   relief="flat", padx=14, pady=6, command=self._ok).pack(side="right")
@@ -1374,10 +1363,10 @@ class BlockedPopup:
                   bg=PRIMARY, fg="white", relief="flat", padx=20, pady=10,
                   command=self._request_email).grid(row=0, column=0, padx=4)
         tk.Button(btns, text="J'ai le code", font=FONT_MD,
-                  bg="#fdcb6e", fg=ACCENT, relief="flat", padx=20, pady=10,
+                  bg=theme.SOFT, fg=ACCENT, relief="flat", padx=20, pady=10,
                   command=self._enter_code).grid(row=0, column=1, padx=4)
         tk.Button(btns, text="Fermer (continuer à être bloqué)", font=FONT_SM,
-                  bg="#dfe6e9", fg=ACCENT, relief="flat", padx=14, pady=8,
+                  bg=theme.SOFT, fg=ACCENT, relief="flat", padx=14, pady=8,
                   command=self.root.destroy).grid(row=0, column=2, padx=4)
 
         self.feedback = tk.Label(card, text="", font=FONT_SM, fg=MUTED, bg="white", wraplength=480)
@@ -1405,7 +1394,7 @@ class BlockedPopup:
             if authorized:
                 config.grant_temp_unlock(24)
                 blocker.remove_full_block()
-                self.feedback.config(text="✓ Code valide. Filtre désactivé pour 24h.", fg="#00b894")
+                self.feedback.config(text="✓ Code valide. Filtre désactivé pour 24h.", fg=theme.POSITIVE)
                 self.root.after(2000, self.root.destroy)
             else:
                 self.feedback.config(text="✗ Code incorrect.", fg=PRIMARY)

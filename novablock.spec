@@ -2,6 +2,10 @@
 # Build: pyinstaller novablock.spec --clean
 
 from PyInstaller.utils.hooks.tcl_tk import tcltk_info
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+)
+from pathlib import Path
 
 # A successful link alone is insufficient: some Windows Python runtimes expose
 # Tcl/Tk resources only through Tcl's virtual filesystem, which the hook
@@ -15,12 +19,26 @@ if missing_gui_files:
     )
 
 block_cipher = None
+release = Path("RELEASE_VERSION").read_text(encoding="utf-8").strip().removeprefix("v")
+version_parts = tuple(map(int, release.split("."))) + (0,)
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=version_parts, prodvers=version_parts),
+    kids=[
+        StringFileInfo([StringTable("040904b0", [
+            StringStruct("FileDescription", "NovaBlock"),
+            StringStruct("FileVersion", release),
+            StringStruct("ProductName", "NovaBlock"),
+            StringStruct("ProductVersion", release),
+        ])]),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+    ],
+)
 
 a = Analysis(
     ['__main__.py'],
     pathex=['.'],
-    binaries=[('build/relay.exe', '.')],
-    datas=[],
+    binaries=[('build/relay.exe', '.'), ('build/update.exe', '.')],
+    datas=[('assets/novablock-mark.png', 'assets')],
     hiddenimports=[
         'pystray._win32',
         'PIL._tkinter_finder',
@@ -64,5 +82,6 @@ exe = EXE(
     entitlements_file=None,
     uac_admin=True,
     manifest='app_manifest.xml',
-    icon='assets/icon.ico' if __import__('os').path.exists('assets/icon.ico') else None,
+    icon='assets/novablock-mark.png',
+    version=version_info,
 )

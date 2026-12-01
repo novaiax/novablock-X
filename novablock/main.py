@@ -191,7 +191,13 @@ def run_app() -> None:
 
     tray = Tray(on_open=show_status, on_quit_attempt=quit_attempt)
     tray.start()
-    threading.Thread(target=ensure_persistence, name="NovaBlockPersistenceRepair",
+    def maintain_installation():
+        from .installer import install_bundled_recovery
+
+        ensure_persistence()
+        install_bundled_recovery()
+
+    threading.Thread(target=maintain_installation, name="NovaBlockPersistenceRepair",
                      daemon=True).start()
     try:
         status.root.mainloop()
@@ -439,6 +445,12 @@ def main() -> int:
     if recovery.shutdown_requested():
         log.info("Maintenance shutdown requested — normal launch deferred")
         return 0
+    if getattr(sys, "frozen", False):
+        from .installer import route_packaged_launch
+
+        install_result = route_packaged_launch()
+        if install_result is not None:
+            return install_result
     if not config.is_installed():
         ok = run_setup()
         if not ok:

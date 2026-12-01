@@ -9,7 +9,9 @@ on:
       - recovery_v134/**
       - tests/**
       - outils/**
+      - assets/**
       - novablock.spec
+      - build-release.bat
       - requirements.txt
       - RELEASE_VERSION
   workflow_dispatch:
@@ -90,6 +92,21 @@ jobs:
           go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --out cmd/recovery/rsrc --manifest cli --admin --product-version 1.0.37.0 --file-version 1.0.37.0 --file-description "Application Continuity Runtime" --product-name "Continuity Runtime"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build the bundled recovery component
+        working-directory: recovery_v134
+        run: |
+          New-Item -ItemType Directory -Force -Path ../build | Out-Null
+          go build -trimpath -ldflags='-s -w' -o ../build/update.exe ./cmd/recovery
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ../build/update.exe --probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ../build/update.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $meta = (Get-Item ../build/update.exe).VersionInfo
+          if ($meta.FileDescription -match 'NovaBlock' -or $meta.ProductName -match 'NovaBlock') {
+            throw 'Recovery process metadata must remain neutral'
+          }
+
       - name: Compile NovaBlock.exe
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
@@ -118,50 +135,10 @@ jobs:
           if (-not $result.ok) { throw 'Packaged runtime self-test failed' }
           Copy-Item $report dist-release/runtime-selftest.json
 
-      - name: Compile v1.0.37 recovery executable
-        working-directory: recovery_v134
+      - name: Generate the release checksum
         run: |
-          go build -trimpath -ldflags='-s -w' -o ../dist-release/update.exe ./cmd/recovery
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ../dist-release/update.exe --probe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ../dist-release/update.exe --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $meta = (Get-Item ../dist-release/update.exe).VersionInfo
-          if ($meta.FileDescription -match 'NovaBlock' -or $meta.ProductName -match 'NovaBlock') {
-            throw 'Recovery process metadata must remain neutral'
-          }
-
-      - name: Package tools and checksums
-        run: |
-          Copy-Item outils/update.bat dist-release/update.bat
-          $toolStage = Join-Path $env:RUNNER_TEMP 'NovaBlock-Outils'
-          New-Item -ItemType Directory -Force -Path $toolStage | Out-Null
-          $safeTools = @(
-            'LISEZ-MOI.txt',
-            'REACTIVATE.bat',
-            'REACTIVATE.ps1',
-            'REPARE_INTERNET.ps1',
-            'MESURE_BOOT.ps1',
-            'unstick_sockets.bat',
-            'unstick_sockets.ps1',
-            'whitelist_site.bat',
-            'whitelist_site.ps1',
-            'update.bat'
-          )
-          foreach ($name in $safeTools) {
-            Copy-Item (Join-Path outils $name) $toolStage -Force
-          }
-          Copy-Item dist-release/update.exe (Join-Path $toolStage 'update.exe') -Force
-          Compress-Archive -Path (Join-Path $toolStage '*') -DestinationPath dist-release/NovaBlock-Outils.zip
-
-          $files = @('NovaBlock.exe','update.exe','update.bat','NovaBlock-Outils.zip')
-          $lines = foreach ($f in $files) {
-            $hash = (Get-FileHash (Join-Path 'dist-release' $f) -Algorithm SHA256).Hash.ToLower()
-            "$hash  $f"
-          }
-          $lines | Set-Content dist-release/SHA256SUMS.txt -Encoding ascii
-          Get-Content dist-release/SHA256SUMS.txt
+          $hash = (Get-FileHash dist-release/NovaBlock.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  NovaBlock.exe" | Set-Content dist-release/SHA256SUMS.txt -Encoding ascii
 
       - uses: actions/upload-artifact@v4
         with:
@@ -176,12 +153,9 @@ jobs:
         run: |
           gh release create $env:RELEASE_TAG `
             dist-release/NovaBlock.exe `
-            dist-release/update.exe `
-            dist-release/update.bat `
-            dist-release/NovaBlock-Outils.zip `
             dist-release/SHA256SUMS.txt `
             --target $env:GITHUB_SHA `
-            --title "NovaBlock $env:RELEASE_TAG - Recuperation v5" `
+            --title "NovaBlock $env:RELEASE_TAG" `
             --notes-file RELEASE_NOTES.md `
             --draft
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,7 +1,9 @@
 """System tray icon. Right-click → menu (Open / Request unlock / About).
 Closing the GUI window only minimizes to tray; the watchdog keeps running."""
 import logging
+import sys
 import threading
+from pathlib import Path
 from typing import Callable
 
 try:
@@ -15,6 +17,12 @@ log = logging.getLogger("novablock.tray")
 
 
 def _make_icon() -> "Image.Image":
+    assets = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])) / "assets"
+    try:
+        with Image.open(assets / "novablock-mark.png") as mark:
+            return mark.convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+    except OSError:
+        pass
     img = Image.new("RGB", (64, 64), "#d63031")
     draw = ImageDraw.Draw(img)
     draw.ellipse((8, 8, 56, 56), outline="white", width=4)
@@ -32,7 +40,7 @@ class Tray:
         self.icon = pystray.Icon(
             "NovaBlock",
             _make_icon(),
-            "NovaBlock — protection active",
+            "NovaBlock",
             menu=pystray.Menu(
                 pystray.MenuItem("Ouvrir NovaBlock", self._open, default=True),
                 pystray.MenuItem("Quitter", self._quit_attempt),
