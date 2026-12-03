@@ -37,8 +37,17 @@ class BlockedPopup(BaseBlockedPopup):
 
     def _close_triggering_tab_and_popup(self) -> None:
         """Keep the blocker visible until the targeted tab closure is confirmed."""
+        try:
+            import win32gui
+
+            if self.target_hwnd and not win32gui.IsWindow(self.target_hwnd):
+                self.root.destroy()
+                return
+        except Exception:
+            pass
+
         # Hide the topmost popup first so Windows can make the browser the
-        # foreground keyboard target. Keep the Tk object alive until Ctrl+W
+        # foreground keyboard target. Keep the Tk object alive until the shortcut
         # has been sent.
         try:
             self.root.withdraw()
@@ -49,16 +58,19 @@ class BlockedPopup(BaseBlockedPopup):
             sent = tab_close.close_one_tab(self.target_hwnd)
         except Exception:
             sent = False
+        if not sent:
+            self._restore_popup()
+            self.feedback.config(text="La fermeture de l'onglet n'a pas été confirmée. Réessaie.")
+            return
+        self.root.after(150, lambda: self._confirm_tab_closed(0))
+
+    def _restore_popup(self) -> None:
         try:
             self.root.deiconify()
             self.root.lift()
             self.root.attributes("-topmost", True)
         except Exception:
             pass
-        if not sent:
-            self.feedback.config(text="La fermeture de l'onglet n'a pas été confirmée. Réessaie.")
-            return
-        self.root.after(150, lambda: self._confirm_tab_closed(0))
 
     def _confirm_tab_closed(self, attempts: int) -> None:
         try:
@@ -69,6 +81,8 @@ class BlockedPopup(BaseBlockedPopup):
                 return
         except Exception:
             pass
+        if attempts == 0:
+            self._restore_popup()
         if attempts >= 12:
             self.feedback.config(text="L'onglet semble encore ouvert. NovaBlock reste affiché ; réessaie.")
             return

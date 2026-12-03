@@ -1,4 +1,11 @@
-# NovaBlock v1.0.41
+# NovaBlock v1.0.42
+
+Un seul `NovaBlock.exe` réunit l’interface, le moteur de blocage et le mécanisme de récupération. Ouvre-le et choisis **Installer** ou **Mettre à jour**. Sur un PC déjà équipé, NovaBlock se relance en conservant les réglages et les contacts de confiance.
+
+- Le popup se ferme si la fenêtre Chrome qui l’a déclenché est déjà fermée. Le raccourci de fermeture reste limité à la fenêtre au premier plan.
+- La mise à jour maintient la confirmation de démarrage tant que la surveillance fonctionne. Un nettoyage retardé ne remet plus en cause une relance déjà confirmée.
+
+## NovaBlock v1.0.41
 
 Ouvre **NovaBlock.exe** et choisis **Installer** ou **Mettre à jour**. La nouvelle version s’applique dès la relance de NovaBlock, sans redémarrage de Windows.
 

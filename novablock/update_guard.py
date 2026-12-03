@@ -82,6 +82,19 @@ class UpdateLease:
             self.active = False
 
 
+def observe_update_command(lease: UpdateLease, state: str, now: float) -> str:
+    if state == "stop" and not lease.active:
+        lease.start()
+    if state not in {"stop", "start"}:
+        return ""
+    if lease.active:
+        lease.renew(stopping=state == "stop", now=now)
+        return state
+    # An aborted pause needs an acknowledgement even if this relay never
+    # entered maintenance. It must not clear another session's markers.
+    return "start" if not recovery.recovery_paused() else ""
+
+
 def run_relay(token: str) -> int:
     """A second copy of the real monitor. No system or browser policy edits."""
     import tkinter as tk
@@ -133,12 +146,9 @@ def run_relay(token: str) -> int:
                 root.quit()
                 return
             if monitor.observing() and owner.is_running() and owner.create_time() == owner_started:
-                if state == "stop" and not lease.active:
-                    lease.start()
-                if lease.active:
-                    lease.renew(stopping=state == "stop", now=time.time())
+                observed = observe_update_command(lease, state, time.time())
                 atomic_write(heartbeat, json.dumps({"pid": os.getpid(), "at": time.monotonic(),
-                                                   "state": state if lease.active else ""}))
+                                                   "state": observed}))
         except (OSError, RuntimeError, psutil.Error):
             log.exception("Update continuity verification failed")
         root.after(POLL_MS, poll)

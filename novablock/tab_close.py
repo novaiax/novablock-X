@@ -19,9 +19,8 @@ def close_one_tab(hwnd: int) -> bool:
     """Close one active tab in *hwnd* and never kill the browser process.
 
     Returns True when the key sequence was sent to a valid target window.
-    Windows may still reject foreground activation in unusual desktop states;
-    callers should simply keep the popup closed rather than escalating to a
-    process kill.
+    Windows may reject foreground activation. Leave enforcement to the popup
+    in that case, without sending input to an unrelated window.
     """
     if not hwnd:
         return False
@@ -42,6 +41,8 @@ def close_one_tab(hwnd: int) -> bool:
     user32.BringWindowToTop.restype = wintypes.BOOL
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
     user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
     user32.SetFocus.argtypes = [wintypes.HWND]
     user32.SetFocus.restype = wintypes.HWND
     kernel32.GetCurrentThreadId.argtypes = []
@@ -67,6 +68,8 @@ def close_one_tab(hwnd: int) -> bool:
             pass
         # Give the browser a brief moment to become the keyboard target.
         time.sleep(0.08)
+        if user32.GetForegroundWindow() != hwnd:
+            return False
 
         # Exactly one Ctrl+F4 sequence: closes the active tab in this window.
         user32.keybd_event(VK_CONTROL, 0, 0, 0)

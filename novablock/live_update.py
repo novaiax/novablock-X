@@ -236,10 +236,15 @@ class GuardedUpdate:
             log.exception("Guarded application update failed")
             try:
                 self._restore()
-                self._finish()
             except Exception:
                 log.exception("Update rollback was not confirmed; the continuity monitor stays active")
                 raise ValueError("La relance n’est pas encore confirmée. NovaBlock vérifie la continuité du blocage.") from exc
+            try:
+                self._finish()
+            except (OSError, subprocess.SubprocessError):
+                log.exception("Update restoration was confirmed; temporary cleanup could not be completed")
+            if not self.shutdown_started:
+                raise ValueError("La mise à jour s’est arrêtée avant la relance de NovaBlock.") from exc
             raise ValueError("La mise à jour n’a pas abouti. La version précédente est restée en service ou a été relancée.") from exc
         try:
             update_guard.atomic_write(PROGRAM_DATA / "last-guarded-update.json", json.dumps({
@@ -288,18 +293,22 @@ def run_current(*, rehearse: bool) -> int:
     return 0
 
 
-def signal_ready(status, monitor, token: str) -> None:
-    """Report the normal UI only after the actual monitor has begun polling."""
+def signal_ready(status, monitor, token: str, show_window: bool = True) -> None:
+    """Keep the readiness report fresh for as long as the handoff expects it."""
     folder = update_guard._session_for(token)
-    if not folder.is_dir():
+    try:
+        if (folder / "guard-command").read_text(encoding="ascii").strip() != "start":
+            return
+        if monitor.observing():
+            secondary = config.load().get("backup_friend_email", "").strip()
+            visible = bool(secondary and secondary in status.contacts_lbl.cget("text"))
+            update_guard.atomic_write(folder / "application-ready.json", json.dumps({
+                "version": __version__, "pid": os.getpid(), "at": time.monotonic(),
+                "secondary_contact_visible": visible,
+            }))
+            if show_window:
+                status.show()
+                show_window = False
+    except FileNotFoundError:
         return
-    if not monitor.observing():
-        status.root.after(150, signal_ready, status, monitor, token)
-        return
-    secondary = config.load().get("backup_friend_email", "").strip()
-    visible = bool(secondary and secondary in status.contacts_lbl.cget("text"))
-    update_guard.atomic_write(folder / "application-ready.json", json.dumps({
-        "version": __version__, "pid": os.getpid(), "at": time.monotonic(),
-        "secondary_contact_visible": visible,
-    }))
-    status.show()
+    status.root.after(150, signal_ready, status, monitor, token, show_window)

@@ -3,12 +3,24 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from novablock import live_update, recovery, update_guard
 
 
 class UpdateLeaseTests(unittest.TestCase):
+    def test_relay_acknowledges_start_when_no_maintenance_was_entered(self):
+        lease = update_guard.UpdateLease("sample")
+        with patch.object(recovery, "recovery_paused", return_value=False):
+            self.assertEqual(update_guard.observe_update_command(lease, "start", time.time()), "start")
+        self.assertFalse(lease.active)
+
+    def test_relay_does_not_acknowledge_conflicting_maintenance(self):
+        lease = update_guard.UpdateLease("sample")
+        with patch.object(recovery, "recovery_paused", return_value=True):
+            self.assertEqual(update_guard.observe_update_command(lease, "start", time.time()), "")
+        self.assertFalse(lease.active)
+
     def test_lost_relay_cannot_hold_legacy_maintenance_open(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -53,6 +65,39 @@ class UpdateLeaseTests(unittest.TestCase):
 
 
 class GuardedUpdateTests(unittest.TestCase):
+    def test_application_readiness_is_refreshed_while_handoff_is_active(self):
+        update = self.transaction
+        update.folder.mkdir()
+        update.command.write_text("start", encoding="ascii")
+        status = Mock()
+        monitor = Mock()
+        monitor.observing.return_value = True
+        with patch.object(live_update.config, "load", return_value={}):
+            live_update.signal_ready(status, monitor, update.token)
+            self.assertTrue(update.application_ready.is_file())
+            callback = status.root.after.call_args.args[1]
+            args = status.root.after.call_args.args[2:]
+            update.application_ready.unlink()
+            callback(*args)
+            self.assertTrue(update.application_ready.is_file())
+            self.assertEqual(status.show.call_count, 1)
+            update.command.write_text("finish", encoding="ascii")
+            update.application_ready.unlink()
+            callback(*args)
+            self.assertFalse(update.application_ready.exists())
+
+    def test_delayed_cleanup_does_not_report_unconfirmed_restart(self):
+        update = self.transaction
+        with patch.object(update, "_prepare"), \
+             patch.object(update, "_start_guard"), \
+             patch.object(update, "_request"), \
+             patch.object(update, "_wait_until_stopped", side_effect=OSError), \
+             patch.object(update, "_restore") as restore, \
+             patch.object(update, "_finish", side_effect=OSError):
+            with self.assertRaisesRegex(ValueError, "La version précédente"):
+                update._run()
+        restore.assert_called_once_with()
+
     def setUp(self):
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(temporary)
@@ -66,7 +111,7 @@ class GuardedUpdateTests(unittest.TestCase):
         with patch.object(self.transaction, "_prepare"), \
              patch.object(self.transaction, "_start_guard", side_effect=RuntimeError), \
              patch.object(self.transaction, "_request") as request:
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "avant la relance"):
                 self.transaction._run()
         request.assert_not_called()
         self.assertEqual(self.previous.read_bytes(), b"old")
