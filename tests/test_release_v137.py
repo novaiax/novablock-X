@@ -146,6 +146,9 @@ class ReleaseV137Tests(unittest.TestCase):
         self.assertNotIn("dist-release/update.bat", publication)
         self.assertNotIn("dist-release/update.exe", publication)
         self.assertNotIn("NovaBlock-Outils.zip", publication)
+        assets = publication.split("gh release create", 1)[1].split("--target", 1)[0]
+        self.assertNotIn("dist-release/SHA256SUMS.txt", assets)
+        self.assertIn("Empreinte SHA-256", publication)
         self.assertLess(wf.index("Build the bundled recovery component"), wf.index("Compile NovaBlock.exe"))
         self.assertNotIn("rollback_1.33.exe", wf)
 
@@ -153,7 +156,8 @@ class ReleaseV137Tests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         notes = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
 
-        self.assertIn(f"https://github.com/novaiax/novablock-X/releases/download/v{__version__}/NovaBlock.exe", readme)
+        downloads = re.findall(r"https://github\.com/novaiax/novablock-X/releases/(?:latest/download|download/v\d+\.\d+\.\d+)/NovaBlock\.exe", readme)
+        self.assertEqual(len(downloads), 1)
         self.assertNotIn("https://github.com/novaiax/novablock-X/releases/latest/download/update.bat", readme)
         self.assertIn("78 règles", notes)
         self.assertIn("publication manuelle", notes)

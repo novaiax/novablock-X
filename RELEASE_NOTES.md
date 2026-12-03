@@ -1,4 +1,12 @@
-# NovaBlock v1.0.40
+# NovaBlock v1.0.41
+
+Ouvre **NovaBlock.exe** et choisis **Installer** ou **Mettre à jour**. La nouvelle version s’applique dès la relance de NovaBlock, sans redémarrage de Windows.
+
+Tes réglages et tes contacts de confiance sont conservés. Une surveillance temporaire maintient le blocage pendant la relance. La publication manuelle utilise le paquet testé par GitHub Actions.
+
+## Versions précédentes
+
+### NovaBlock v1.0.40
 
 Un seul exécutable pour installer NovaBlock ou préparer une mise à jour. Il embarque le composant de récupération. Sur une installation existante dans un emplacement protégé, le remplacement s’effectue au prochain redémarrage normal de Windows.
 

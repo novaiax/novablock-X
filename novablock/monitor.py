@@ -87,6 +87,7 @@ class WindowMonitor:
         self.poll_interval = min(max(float(poll_interval), 0.05), 0.10)
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._last_scan = 0.0
         self._custom_cache_until = 0.0
         self._custom_domains: list[str] = []
         self._custom_urls: list[str] = []
@@ -102,6 +103,7 @@ class WindowMonitor:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._last_scan = 0.0
         self._thread = threading.Thread(target=self._loop, daemon=True,
                                         name="NovaBlockMonitor")
         self._thread.start()
@@ -112,6 +114,14 @@ class WindowMonitor:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=2)
+
+    def observing(self) -> bool:
+        """A live thread alone does not establish that Windows observation works."""
+        return bool(
+            HAS_UIA and self._thread and self._thread.is_alive()
+            and not self._stop.is_set() and self._last_scan > 0
+            and 0 <= time.monotonic() - self._last_scan < 1.5
+        )
 
     def _is_browser(self, pid: int) -> bool:
         now = time.monotonic()
@@ -356,6 +366,7 @@ class WindowMonitor:
                     self._next_cache_prune = now + 60.0
                 hwnd = win32gui.GetForegroundWindow()
                 if not hwnd:
+                    self._last_scan = time.monotonic()
                     self._stop.wait(self.poll_interval)
                     continue
                 title = win32gui.GetWindowText(hwnd) or ""
@@ -383,6 +394,7 @@ class WindowMonitor:
                             self.on_detect(title, "UC Browser non contrôlé", hwnd)
                         except Exception as exc:
                             log.error("UC Browser warning popup failed: %s", exc)
+                    self._last_scan = time.monotonic()
                     self._stop.wait(self.poll_interval)
                     continue
                 if self._is_browser(pid):
@@ -412,6 +424,9 @@ class WindowMonitor:
                         self.on_detect(title, hit, hwnd)
                     except Exception as e:
                         log.error("on_detect callback failed: %s", e)
+                        self._stop.wait(self.poll_interval)
+                        continue
+                self._last_scan = time.monotonic()
             except Exception as e:
                 log.debug("monitor loop error: %s", e)
             self._stop.wait(self.poll_interval)

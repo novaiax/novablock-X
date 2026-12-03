@@ -128,7 +128,7 @@ def ensure_persistence() -> None:
             log.warning("Could not refresh %s: %s", label, e)
 
 
-def run_app() -> None:
+def run_app(update_session: str | None = None) -> None:
     """Main app loop: tray + watchdog + monitor + hidden status window."""
     from .custom_status import StatusWindow
     from .popup import BlockedPopup
@@ -155,6 +155,10 @@ def run_app() -> None:
     watchdog = Watchdog(interval=30)
     monitor.start()
     watchdog.start()
+    if update_session:
+        from .live_update import signal_ready
+
+        status.root.after(150, signal_ready, status, monitor, update_session)
 
     sentinel_stop = threading.Event()
 
@@ -195,7 +199,8 @@ def run_app() -> None:
         from .installer import install_bundled_recovery
 
         ensure_persistence()
-        install_bundled_recovery()
+        if not update_session:
+            install_bundled_recovery()
 
     threading.Thread(target=maintain_installation, name="NovaBlockPersistenceRepair",
                      daemon=True).start()
@@ -380,14 +385,26 @@ def main() -> int:
     parser.add_argument("--reapply", action="store_true", help="Force re-apply blocking")
     parser.add_argument("--repair-firewall", action="store_true", help="Restore the required DoH rule set")
     parser.add_argument("--self-test", metavar="REPORT", help="Packaged runtime check; no installation")
+    parser.add_argument("--update-relay", help=argparse.SUPPRESS)
+    parser.add_argument("--update-start", help=argparse.SUPPRESS)
+    parser.add_argument("--rehearse-update", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--apply-update", action="store_true", help=argparse.SUPPRESS)
     args, _ = parser.parse_known_args()
     if args.self_test:
         from .release_selftest import run
         return run(args.self_test)
+    if args.update_relay:
+        from .update_guard import run_relay
+
+        return run_relay(args.update_relay)
 
     setup_logging()
     log = logging.getLogger("novablock.main")
     log.info("NovaBlock starting (argv=%s)", sys.argv)
+    if args.rehearse_update or args.apply_update:
+        from .live_update import run_current
+
+        return run_current(rehearse=args.rehearse_update)
     if args.companion:
         return companion.run_companion_loop() or 0
     if args.watchdog or args.service_run:
@@ -466,7 +483,10 @@ def main() -> int:
                 log.info("Added %d missing default popup sites to existing installation", added)
         except Exception:
             log.exception("Could not seed default popup sites")
-        run_app()
+        if args.update_start:
+            run_app(args.update_start)
+        else:
+            run_app()
     finally:
         single_instance.release()
     return 0

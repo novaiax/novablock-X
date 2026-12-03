@@ -38,7 +38,8 @@ a = Analysis(
     ['__main__.py'],
     pathex=['.'],
     binaries=[('build/relay.exe', '.'), ('build/update.exe', '.')],
-    datas=[('assets/novablock-mark.png', 'assets')],
+    datas=[('assets/novablock-mark.png', 'assets'),
+           ('novablock/legacy_update.ps1', 'novablock')],
     hiddenimports=[
         'pystray._win32',
         'PIL._tkinter_finder',

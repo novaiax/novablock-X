@@ -1,5 +1,4 @@
 """Installation and staged updates from the same signed-in Windows session."""
-import ctypes
 import hashlib
 import logging
 import os
@@ -16,9 +15,6 @@ from .paths import PROGRAM_DATA, secure_program_data
 
 log = logging.getLogger("novablock.installer")
 APP_FILENAME = "NovaBlock.exe"
-STAGED_FILENAME = "NovaBlock.pending.exe"
-MOVEFILE_REPLACE_EXISTING = 0x1
-MOVEFILE_DELAY_UNTIL_REBOOT = 0x4
 PRIVILEGED_SIDS = {
     "S-1-5-18", "S-1-5-32-544",
     "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
@@ -92,15 +88,6 @@ def _file_version(path: Path) -> tuple[int, ...]:
     return (high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF)
 
 
-def _queue_windows_replace(source: Path, target: Path) -> None:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    rename = kernel.MoveFileExW
-    rename.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    if not rename(str(source), str(target), MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT):
-        raise ctypes.WinError(ctypes.get_last_error())
-
-
 def _copy_verified(source: Path, target: Path) -> None:
     with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as output:
         temporary = Path(output.name)
@@ -116,26 +103,35 @@ def _copy_verified(source: Path, target: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _legacy_update_script(argument: str):
+    import win32api
+
+    script = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])) / "novablock" / "legacy_update.ps1"
+    powershell = Path(win32api.GetSystemDirectory()) / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    command = (
+        "$ErrorActionPreference='Stop'; "
+        "$reader=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.Encoding]::UTF8); "
+        "try{$body=$reader.ReadToEnd()}finally{$reader.Dispose()}; "
+        "& ([ScriptBlock]::Create($body))" + argument + "; exit $LASTEXITCODE"
+    )
+    return subprocess.run(
+        [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+        input=script.read_bytes(),
+        capture_output=True,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        timeout=45,
+    )
+
+
 def prepare_update(source: Path, target: Path) -> str:
     if _digest(source) == _digest(target):
         return "Cette version de NovaBlock est déjà installée."
     new_version, current_version = _file_version(source), _file_version(target)
     if new_version <= current_version or new_version == (0, 0, 0, 0):
         raise ValueError("L’exécutable téléchargé n’est pas plus récent que la version installée.")
-    if not _trusted_update_path(target):
-        raise ValueError("Le dossier de l’ancienne installation doit être sécurisé avant la mise à jour.")
-    if recovery.recovery_paused() or not recovery.fast_layer_healthy():
-        raise ValueError("La récupération automatique doit être active avant la mise à jour.")
-    pending = target.with_name(STAGED_FILENAME)
-    if pending.exists():
-        raise ValueError("Une mise à jour est déjà en attente du prochain redémarrage de Windows.")
-    _copy_verified(source, pending)
-    try:
-        _queue_windows_replace(pending, target)
-    except OSError:
-        pending.unlink()
-        raise
-    return "Mise à jour prête. Elle s’appliquera au prochain redémarrage normal de Windows."
+    from .live_update import GuardedUpdate
+
+    return GuardedUpdate(source, target).run()
 
 
 def _bootstrap_install(source: Path, target: Path) -> str:
@@ -175,6 +171,8 @@ def _show(title: str, explanation: str, action: str, callback) -> int:
         result = int(failed)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
         close.state(["!disabled"])
+        if failed:
+            launch.state(["!disabled"])
         if not message:
             root.destroy()
             return
@@ -223,13 +221,12 @@ def route_packaged_launch() -> int | None:
             return None
         return _show(
             f"Mise à jour vers NovaBlock {__version__}",
-            "NovaBlock est déjà installé sur ce PC. Tes réglages et ton blocage restent actifs. "
-            "La version préparée démarrera au prochain redémarrage de Windows.",
-            "Préparer la mise à jour", lambda: prepare_update(source, target),
+            "NovaBlock redémarre pour appliquer la mise à jour. Tes réglages sont conservés.",
+            "Mettre à jour", lambda: prepare_update(source, target),
         )
     return _show("Installer NovaBlock", "L’assistant configure le blocage, tes contacts "
                  "et la récupération automatique dans la même installation.",
-                 "Commencer", lambda: _bootstrap_install(source, home))
+                 "Installer", lambda: _bootstrap_install(source, home))
 
 
 def install_bundled_recovery() -> None:

@@ -73,6 +73,7 @@ def run(report_path: str) -> int:
             bundled = resources / "update.exe"
             checks["bundled_recovery_present"] = bundled.is_file()
             checks["brand_asset_present"] = (resources / "assets" / "novablock-mark.png").is_file()
+            checks["legacy_update_resource_present"] = (resources / "novablock" / "legacy_update.ps1").is_file()
             if bundled.is_file():
                 probe = subprocess.run([str(bundled), "--probe"], timeout=10, capture_output=True)
                 checks["bundled_recovery_probe"] = probe.returncode == 0

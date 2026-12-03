@@ -151,12 +151,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $releaseNotes = Join-Path $env:RUNNER_TEMP 'novablock-release-notes.md'
+          $notes = Get-Content RELEASE_NOTES.md -Raw
+          $checksum = (Get-Content dist-release/SHA256SUMS.txt -Raw).Trim()
+          @($notes.TrimEnd(), '', '## Empreinte SHA-256', '', $checksum) |
+            Set-Content $releaseNotes -Encoding utf8
           gh release create $env:RELEASE_TAG `
             dist-release/NovaBlock.exe `
-            dist-release/SHA256SUMS.txt `
             --target $env:GITHUB_SHA `
             --title "NovaBlock $env:RELEASE_TAG" `
-            --notes-file RELEASE_NOTES.md `
+            --notes-file $releaseNotes `
             --draft
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release edit $env:RELEASE_TAG --draft=false --latest
