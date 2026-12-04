@@ -1,3 +1,9 @@
+# NovaBlock v1.0.43
+
+- Au démarrage, une réponse DNS indisponible ne déclenche plus de réécriture si le filtrage local est présent. La surveillance corrige toujours les écarts DNS confirmés.
+- Le service de récupération applique ses commandes de pare-feu dans l’ordre et réessaie si Windows refuse une opération. Il retire le blocage réseau temporaire après avoir vérifié que NovaBlock est de nouveau actif.
+- Après une mise à jour confirmée, NovaBlock installe le composant de récupération livré avec la nouvelle version une fois le relais temporaire arrêté.
+
 # NovaBlock v1.0.42
 
 Un seul `NovaBlock.exe` réunit l’interface, le moteur de blocage et le mécanisme de récupération. Ouvre-le et choisis **Installer** ou **Mettre à jour**. Sur un PC déjà équipé, NovaBlock se relance en conservant les réglages et les contacts de confiance.

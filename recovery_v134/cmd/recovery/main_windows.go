@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -37,6 +38,9 @@ const (
 	browserSweepInterval = 12 * time.Millisecond
 	stableWindow         = 120 * time.Millisecond
 	restartRetry         = 350 * time.Millisecond
+	gateRetry            = time.Second
+	gateTimeout          = 3 * time.Second
+	serviceStopTimeout   = 10 * time.Second
 	heartbeatInterval    = 250 * time.Millisecond
 	maintenanceMaxAge    = 30 * time.Minute
 )
@@ -62,6 +66,10 @@ var (
 	procStartServiceCtrlDispatcherW   = advapi32.NewProc("StartServiceCtrlDispatcherW")
 	procRegisterServiceCtrlHandlerExW = advapi32.NewProc("RegisterServiceCtrlHandlerExW")
 	procSetServiceStatus              = advapi32.NewProc("SetServiceStatus")
+	procOpenSCManagerW                = advapi32.NewProc("OpenSCManagerW")
+	procOpenServiceW                  = advapi32.NewProc("OpenServiceW")
+	procQueryServiceStatus            = advapi32.NewProc("QueryServiceStatus")
+	procCloseServiceHandle            = advapi32.NewProc("CloseServiceHandle")
 
 	procIsUserAnAdmin = shell32.NewProc("IsUserAnAdmin")
 	procMessageBoxW   = user32.NewProc("MessageBoxW")
@@ -239,9 +247,10 @@ func programDataDir() string {
 	return filepath.Join(base, "NovaBlock")
 }
 
-func installedPath() string { return filepath.Join(programDataDir(), installedFile) }
-func heartbeatPath() string { return filepath.Join(programDataDir(), "recovery_v134.heartbeat") }
-func logPath() string       { return filepath.Join(programDataDir(), "update_v134.log") }
+func installedPath() string   { return filepath.Join(programDataDir(), installedFile) }
+func heartbeatPath() string   { return filepath.Join(programDataDir(), "recovery_v134.heartbeat") }
+func gateRequestPath() string { return filepath.Join(programDataDir(), "recovery_v134.recheck") }
+func logPath() string         { return filepath.Join(programDataDir(), "update_v134.log") }
 func aclRepairMarkerPath() string {
 	return filepath.Join(programDataDir(), "recovery_v134.acl-repair")
 }
@@ -281,19 +290,27 @@ func requireAdmin() error {
 	return nil
 }
 
-func command(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd
-}
-
 func runCommand(name string, args ...string) (string, error) {
-	cmd := command(name, args...)
+	ctx := context.Background()
+	// Gate changes and their registry identity check must finish on service stop.
+	if name == "netsh" || name == "netsh.exe" || name == "reg.exe" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, gateTimeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if ctx.Done() != nil {
+		cmd.WaitDelay = 250 * time.Millisecond
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	err := cmd.Run()
 	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		return buf.String(), fmt.Errorf("%s %s: %w (%s)", name, strings.Join(args, " "), err, strings.TrimSpace(buf.String()))
 	}
 	return buf.String(), nil
@@ -327,7 +344,9 @@ func installOrRepair() error {
 	if serviceIsRunning() && freshHeartbeat(2*time.Second) &&
 		installedBinaryMatchesSelf() && !predecessorServicesPresent() {
 		if mainRunning() {
-			setGate(false)
+			if err := requestGateCheck(); err != nil {
+				return err
+			}
 		}
 		logLine("install/repair already healthy")
 		fmt.Println("NovaBlock v1.0.37 recovery layer: OK")
@@ -338,37 +357,42 @@ func installOrRepair() error {
 		return fmt.Errorf("prepare recovery service maintenance: %w", err)
 	}
 	runBestEffort("sc.exe", "stop", serviceName)
-	waitForServiceStop(4 * time.Second)
-	_ = os.Remove(heartbeatPath())
-
-	if err := installSelfCopy(); err != nil {
-		return fmt.Errorf("install recovery runtime: %w", err)
-	}
-	if err := ensureGateRule(); err != nil {
-		return fmt.Errorf("prepare fail-closed gate: %w", err)
-	}
-	if err := ensureService(); err != nil {
-		return fmt.Errorf("register recovery service: %w", err)
+	if err := withStoppedService(installStoppedRuntime); err != nil {
+		return err
 	}
 
 	runBestEffort("sc.exe", "start", serviceName)
 	if err := waitFreshHeartbeat(8 * time.Second); err != nil {
-		_ = loosenServiceACL()
-		runBestEffort("sc.exe", "stop", serviceName)
-		setGate(false)
 		return fmt.Errorf("recovery component did not become healthy: %w", err)
 	}
 	if err := waitForPredecessorRemoval(8 * time.Second); err != nil {
-		setGate(false)
 		return err
 	}
 	tightenServiceACL()
 
 	if mainRunning() {
-		setGate(false)
+		if err := requestGateCheck(); err != nil {
+			return err
+		}
 	}
 	logLine("install/repair complete")
 	fmt.Println("NovaBlock v1.0.37 recovery layer: OK")
+	return nil
+}
+
+func installStoppedRuntime() error {
+	if err := os.Remove(heartbeatPath()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := installSelfCopy(); err != nil {
+		return fmt.Errorf("install recovery runtime: %w", err)
+	}
+	if err := ensureService(); err != nil {
+		return fmt.Errorf("register recovery service: %w", err)
+	}
+	if err := ensureGateRule(); err != nil {
+		return fmt.Errorf("prepare fail-closed gate: %w", err)
+	}
 	return nil
 }
 
@@ -447,13 +471,23 @@ func installedBinaryMatchesSelf() bool {
 }
 
 func ensureGateRule() error {
-	runBestEffort("netsh", "advfirewall", "firewall", "delete", "rule", "name="+gateRuleName)
+	// Preserve an existing gate's enabled state through replacement. Only the
+	// running service may release it after verifying stability or maintenance.
+	if _, err := runCommand("netsh", "advfirewall", "firewall", "show", "rule", "name="+gateRuleName); err == nil {
+		_, err = runCommand("netsh", "advfirewall", "firewall", "set", "rule", "name="+gateRuleName,
+			"new", "dir=out", "action=block", "profile=any")
+		return err
+	}
+	state := "yes"
+	if maintenanceActive() || verifiedMainNow() {
+		state = "no"
+	}
 	_, err := runCommand("netsh", "advfirewall", "firewall", "add", "rule",
-		"name="+gateRuleName, "dir=out", "action=block", "enable=no", "profile=any")
+		"name="+gateRuleName, "dir=out", "action=block", "enable="+state, "profile=any")
 	return err
 }
 
-func setGate(enable bool) {
+func setGate(enable bool) error {
 	state := "no"
 	if enable {
 		state = "yes"
@@ -462,6 +496,7 @@ func setGate(enable bool) {
 	if err != nil {
 		logLine("gate enable=%s failed: %v", state, err)
 	}
+	return err
 }
 
 func ensureService() error {
@@ -632,8 +667,80 @@ func ensureServiceMaintenanceAccess() error {
 	return errors.New("one-time system ACL repair did not complete")
 }
 
-func waitForServiceStop(max time.Duration) {
-	waitForNamedServiceStop(serviceName, max)
+func waitForServiceStop(max time.Duration, query func() (uint32, error)) error {
+	deadline := time.Now().Add(max)
+	for {
+		state, err := query()
+		if err != nil {
+			return fmt.Errorf("cannot confirm recovery service stop: %w", err)
+		}
+		if state == serviceStopped {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("recovery service did not stop (state %d)", state)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// Query the numeric SCM state. A missing service permits first installation.
+// Access errors, transitional states and localized sc.exe text cannot prove a stop.
+func recoveryServiceState() (uint32, error) {
+	const (
+		scManagerConnect    = 1
+		serviceQueryStatus  = 4
+		serviceDoesNotExist = syscall.Errno(1060)
+	)
+	manager, _, err := procOpenSCManagerW.Call(0, 0, scManagerConnect)
+	if manager == 0 {
+		return 0, err
+	}
+	defer procCloseServiceHandle.Call(manager)
+	name, _ := syscall.UTF16PtrFromString(serviceName)
+	service, _, err := procOpenServiceW.Call(manager, uintptr(unsafe.Pointer(name)), serviceQueryStatus)
+	if service == 0 {
+		if err == serviceDoesNotExist {
+			return serviceStopped, nil
+		}
+		return 0, err
+	}
+	defer procCloseServiceHandle.Call(service)
+	var status serviceStatus
+	ok, _, err := procQueryServiceStatus.Call(service, uintptr(unsafe.Pointer(&status)))
+	if ok == 0 {
+		return 0, err
+	}
+	return status.currentState, nil
+}
+
+// Held by the service through its last pending gate write, or by an installer
+// during stopped-only work. Windows releases the exclusive handle on exit.
+func acquireGateOwner() (syscall.Handle, error) {
+	path, err := syscall.UTF16PtrFromString(filepath.Join(programDataDir(), "recovery_v134.writer"))
+	if err != nil {
+		return 0, err
+	}
+	handle, err := syscall.CreateFile(path, syscall.GENERIC_READ, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return 0, fmt.Errorf("cannot acquire exclusive recovery gate ownership: %w", err)
+	}
+	return handle, nil
+}
+
+func withStoppedService(action func() error) error {
+	if err := waitForServiceStop(serviceStopTimeout, recoveryServiceState); err != nil {
+		return err
+	}
+	owner, err := acquireGateOwner()
+	if err != nil {
+		return err
+	}
+	defer syscall.CloseHandle(owner)
+	if err := waitForServiceStop(0, recoveryServiceState); err != nil {
+		return err
+	}
+	return action()
 }
 
 func waitForNamedServiceStop(name string, max time.Duration) {
@@ -713,20 +820,16 @@ func maintenancePause() error {
 	if err := ensureServiceMaintenanceAccess(); err != nil {
 		return err
 	}
-	if serviceIsRunning() {
-		if _, err := runCommand("sc.exe", "stop", serviceName); err != nil {
-			return fmt.Errorf("stop recovery service: %w", err)
+	runBestEffort("sc.exe", "stop", serviceName)
+	return withStoppedService(func() error {
+		if !markerRecent("shutdown.sentinel") {
+			return errors.New("emergency maintenance marker expired")
 		}
-		waitForServiceStop(4 * time.Second)
-	}
-	if serviceIsRunning() {
-		return errors.New("recovery service is still running")
-	}
-	if _, err := runCommand("sc.exe", "config", serviceName, "start=", "disabled"); err != nil {
-		return fmt.Errorf("disable recovery service for emergency repair: %w", err)
-	}
-	setGate(false)
-	return nil
+		if _, err := runCommand("sc.exe", "config", serviceName, "start=", "disabled"); err != nil {
+			return fmt.Errorf("disable recovery service for emergency repair: %w", err)
+		}
+		return setGate(false)
+	})
 }
 
 func repairNetworkState() error {
@@ -741,10 +844,39 @@ func repairNetworkState() error {
 		}
 	}
 	if mainRunning() {
-		setGate(false)
-		return nil
+		return requestGateCheck()
 	}
 	return errors.New("NovaBlock principal absent; le mode fail-closed reste actif")
+}
+
+// The request carries no authority or desired state. Only the service chooses
+// the action. Concurrent callers can share the same outstanding check.
+func requestGateCheck() error {
+	if !serviceIsRunning() {
+		return errors.New("recovery service is not running")
+	}
+	path := gateRequestPath()
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err == nil {
+		if err := file.Close(); err != nil {
+			return err
+		}
+	} else if !os.IsExist(err) {
+		return err
+	}
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			if serviceIsRunning() && freshHeartbeat(2*time.Second) && verifiedMainNow() {
+				return nil
+			}
+			return errors.New("recovery service or main identity changed during network repair")
+		} else if err != nil {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("recovery service did not confirm gate release")
 }
 
 func statusCheck() error {
@@ -762,11 +894,8 @@ func statusCheck() error {
 }
 
 func serviceIsRunning() bool {
-	out, err := runCommand("sc.exe", "query", serviceName)
-	if err != nil {
-		return false
-	}
-	return strings.Contains(out, ": 4")
+	state, err := recoveryServiceState()
+	return err == nil && state == serviceRunning
 }
 
 func waitFreshHeartbeat(max time.Duration) error {
@@ -865,6 +994,16 @@ func sameExecutablePath(actual string, expected string) bool {
 }
 
 func mainProcessMatchesInstallation() bool {
+	return mainProcessAt(registeredAppPathCached())
+}
+
+// Gate release must not rely on either cached identity or a cached registry path.
+func verifiedMainNow() bool {
+	path, err := registeredAppPath()
+	return err == nil && mainMutexPresent() && mainProcessAt(path)
+}
+
+func mainProcessAt(expected string) bool {
 	data, err := os.ReadFile(filepath.Join(programDataDir(), "main.pid"))
 	if err != nil {
 		return false
@@ -890,7 +1029,7 @@ func mainProcessMatchesInstallation() bool {
 		return false
 	}
 	actual := syscall.UTF16ToString(image[:int(length)])
-	return sameExecutablePath(actual, registeredAppPathCached())
+	return sameExecutablePath(actual, expected)
 }
 
 func requestAppRestart() {
@@ -937,64 +1076,104 @@ func closeBrowsersNative() int {
 	return terminateProcessesByName(browserNames)
 }
 
-func recoverMain() {
-	// The first browser sweep is synchronous and happens before spawning any
-	// slower command. This is the core v5 behavior that removes the download gap.
-	killed := closeBrowsersNative()
-	if killed > 0 {
-		logLine("fast browser sweep closed %d process(es)", killed)
+// Only the service loop owns this state. Even across maintenance transitions,
+// never start another firewall write until the previous process has exited.
+type recoveryGate struct {
+	start         func(enable, maintenance bool) <-chan error
+	pending       <-chan error
+	target, known bool
+	retryAt       time.Time
+	stableSince   time.Time
+	recovering    bool
+	requested     bool
+}
+
+func (g *recoveryGate) checkRequest() {
+	// Never acknowledge a request using a write dispatched before we saw it.
+	if g.requested || g.pending != nil {
+		return
+	}
+	if _, err := os.Stat(gateRequestPath()); err == nil {
+		g.requested = true
+		// Reapply an apparently released rule. An active block remains in
+		// force until the normal stability or maintenance checks authorize it.
+		if !g.target {
+			g.known = false
+		}
+	}
+}
+
+func (g *recoveryGate) confirmRequest(now time.Time, maintenance bool) {
+	if !g.requested || g.pending != nil || !g.known || g.target || (!maintenance && !g.stable(now)) {
+		return
+	}
+	if err := os.Remove(gateRequestPath()); err == nil || os.IsNotExist(err) {
+		g.requested = false
+	}
+}
+
+func (g *recoveryGate) stable(now time.Time) bool {
+	return !g.stableSince.IsZero() && now.Sub(g.stableSince) >= stableWindow
+}
+
+func startGate(enable, maintenance bool) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		// Recheck at execution time. The previous command may have taken
+		// seconds, and a maintenance marker or main identity may have changed.
+		if !enable && ((maintenance && !maintenanceActive()) || (!maintenance && !verifiedMainNow())) {
+			done <- errors.New("gate release no longer authorized")
+			return
+		}
+		done <- setGate(enable)
+	}()
+	return done
+}
+
+// Return true only when an absence has ended with a confirmed gate release.
+func (g *recoveryGate) reconcile(now time.Time, maintenance, healthy bool) bool {
+	if maintenance || !healthy {
+		g.stableSince = time.Time{}
+		g.recovering = !maintenance
+	} else if g.stableSince.IsZero() {
+		g.stableSince = now
 	}
 
-	gateDone := make(chan struct{})
-	go func() { setGate(true); close(gateDone) }()
-	go requestAppRestart()
-
-	lastRestart := time.Now()
-	nextSweep := time.Now().Add(browserSweepInterval)
-	var stableSince time.Time
-
-	for {
+	if g.pending != nil {
 		select {
-		case <-stopCh:
-			return
+		case err := <-g.pending:
+			g.pending = nil
+			g.known = err == nil
+			if err != nil {
+				g.retryAt = now.Add(gateRetry)
+			}
 		default:
+			return false
 		}
-
-		if maintenanceActive() {
-			setGate(false)
-			return
-		}
-
-		now := time.Now()
-		if now.After(nextSweep) {
-			closeBrowsersNative()
-			nextSweep = now.Add(browserSweepInterval)
-		}
-
-		if mainRunning() {
-			if stableSince.IsZero() {
-				stableSince = now
-			}
-			if now.Sub(stableSince) >= stableWindow {
-				// Prefer finishing gate activation before turning it back off,
-				// avoiding an inverted race where a late enable lands after recovery.
-				select {
-				case <-gateDone:
-				case <-time.After(2 * time.Second):
-				}
-				setGate(false)
-				logLine("main recovered and stable after %s", now.Sub(stableSince))
-				return
-			}
-		} else {
-			stableSince = time.Time{}
-			if now.Sub(lastRestart) >= restartRetry {
-				go requestAppRestart()
-				lastRestart = now
-			}
-		}
-		time.Sleep(pollInterval)
 	}
+
+	stable := g.stable(now)
+	if !maintenance && !stable && !g.recovering {
+		// Healthy startup: wait for stability before clearing a persisted gate.
+		return false
+	}
+	enable := !maintenance && !stable
+	if enable == g.target {
+		if g.known {
+			if !enable && g.recovering {
+				g.recovering = false
+				return true
+			}
+			return false
+		}
+		if now.Before(g.retryAt) {
+			return false
+		}
+	}
+	g.target = enable
+	g.known = false
+	g.pending = g.start(enable, maintenance)
+	return false
 }
 
 func writeHeartbeat() {
@@ -1010,11 +1189,15 @@ func serviceLoop() {
 	nextHB := time.Time{}
 	nextMaintenanceCheck := time.Time{}
 	maintenance := false
-	gateKnownOff := false
+	gate := recoveryGate{start: startGate}
+	var nextSweep, nextRestart time.Time
 
 	for {
 		select {
 		case <-stopCh:
+			if gate.pending != nil {
+				<-gate.pending
+			}
 			logLine("service stop requested")
 			return
 		default:
@@ -1022,27 +1205,45 @@ func serviceLoop() {
 		now := time.Now()
 		if now.After(nextHB) {
 			writeHeartbeat()
+			gate.checkRequest()
 			nextHB = now.Add(heartbeatInterval)
 		}
-		if now.After(nextMaintenanceCheck) {
+		if gate.recovering || now.After(nextMaintenanceCheck) {
 			maintenance = maintenanceActive()
 			nextMaintenanceCheck = now.Add(100 * time.Millisecond)
-			if maintenance && !gateKnownOff {
-				setGate(false)
-				gateKnownOff = true
+		}
+		healthy := !maintenance && mainRunning()
+		// A slow identity lookup at boot does not count toward the stable window.
+		now = time.Now()
+		// As before, stop sweeping once main is stable, even if a firewall
+		// command still needs a retry. Resume immediately on a new absence.
+		if !maintenance && (!healthy || (gate.recovering && !gate.stable(now))) {
+			// Keep the first sweep synchronous, before either slower command.
+			if !gate.recovering || gate.stable(now) {
+				logLine("main absence detected")
+				nextSweep, nextRestart = now, now
 			}
+			if !now.Before(nextSweep) {
+				killed := closeBrowsersNative()
+				if killed > 0 && !gate.recovering {
+					logLine("fast browser sweep closed %d process(es)", killed)
+				}
+				nextSweep = now.Add(browserSweepInterval)
+			}
+		}
+		if gate.reconcile(now, maintenance, healthy) {
+			logLine("main recovered and stable after %s", now.Sub(gate.stableSince))
+		}
+		gate.confirmRequest(now, maintenance)
+		if !maintenance && !healthy && !now.Before(nextRestart) {
+			go requestAppRestart()
+			nextRestart = now.Add(restartRetry)
 		}
 		if maintenance {
 			time.Sleep(25 * time.Millisecond)
-			continue
+		} else {
+			time.Sleep(pollInterval)
 		}
-		gateKnownOff = false
-		if !mainRunning() {
-			logLine("main absence detected")
-			recoverMain()
-			continue
-		}
-		time.Sleep(pollInterval)
 	}
 }
 
@@ -1071,9 +1272,16 @@ func serviceMain(argc uintptr, argv uintptr) uintptr {
 	}
 	serviceStatusHandle = h
 	reportServiceStatus(serviceStartPending, 0, 2000)
+	owner, err := acquireGateOwner()
+	if err != nil {
+		logLine("service startup failed: %v", err)
+		reportServiceStatus(serviceStopped, 0, 0)
+		return 0
+	}
 	reportServiceStatus(serviceRunning, serviceAcceptStop|serviceAcceptShutdown, 0)
 	serviceLoop()
 	reportServiceStatus(serviceStopPending, 0, 500)
+	syscall.CloseHandle(owner)
 	reportServiceStatus(serviceStopped, 0, 0)
 	return 0
 }

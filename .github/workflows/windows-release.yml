@@ -2,7 +2,7 @@ name: Windows executable release
 
 on:
   push:
-    branches: [main, audit/local-protections, release/v1.0.36-single-updater, release/v1.0.35-recovery-tools, release/v1.0.34-publication, release/v1.0.34-v5, fix/startup-ui-recovery, fix/task-manager-recovery, fix/custom-popup-instant, fix/custom-popup-url-read, fix/navigation-popup-and-movix, fix/close-one-tab-on-dismiss]
+    branches: [main, audit/local-protections, release/v1.0.36-single-updater, release/v1.0.35-recovery-tools, release/v1.0.34-publication, release/v1.0.34-v5, fix/startup-ui-recovery, fix/task-manager-recovery, fix/custom-popup-instant, fix/custom-popup-url-read, fix/navigation-popup-and-movix, fix/close-one-tab-on-dismiss, fix/startup-network-recovery]
     paths:
       - .github/workflows/windows-release.yml
       - novablock/**

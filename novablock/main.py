@@ -197,10 +197,14 @@ def run_app(update_session: str | None = None) -> None:
     tray.start()
     def maintain_installation():
         from .installer import install_bundled_recovery
+        from .live_update import installer_lock, recovery_handoff_complete, wait_for_recovery_handoff
 
         ensure_persistence()
-        if not update_session:
-            install_bundled_recovery()
+        if update_session and not wait_for_recovery_handoff(update_session):
+            return
+        with installer_lock(timeout_ms=2000 if update_session else 0) as acquired:
+            if acquired and (not update_session or recovery_handoff_complete(update_session)):
+                install_bundled_recovery()
 
     threading.Thread(target=maintain_installation, name="NovaBlockPersistenceRepair",
                      daemon=True).start()
@@ -240,7 +244,9 @@ def run_watchdog_headless() -> None:
             log.debug("Main app alive and ticking — headless skip re-apply")
             return
 
-        if not blocker.hosts_block_present() or not blocker.dns_is_locked():
+        # At boot the DNS query can be inconclusive before the adapter is ready.
+        # Only a confirmed mismatch should trigger a rewrite of intact filters.
+        if not blocker.hosts_block_present() or blocker.dns_is_locked() is False:
             log.warning("Block missing and main app not ticking — re-applying from headless")
             blocker.apply_full_block(kill_browsers=False)
         try:

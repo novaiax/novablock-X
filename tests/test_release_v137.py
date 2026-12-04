@@ -16,7 +16,7 @@ class ReleaseV137Tests(unittest.TestCase):
         self.assertIn("pollInterval", src)
         self.assertIn("5 * time.Millisecond", src)
         self.assertIn("closeBrowsersNative()", src)
-        self.assertIn("go func() { setGate(true)", src)
+        self.assertIn("gate.reconcile(now, maintenance, healthy)", src)
         self.assertIn("go requestAppRestart()", src)
         self.assertRegex(src, r'"ucbrowser\.exe":\s*\{\}')
         self.assertRegex(src, r'"ucbrowserlauncher\.exe":\s*\{\}')

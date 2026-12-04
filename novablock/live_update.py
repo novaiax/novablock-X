@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import psutil
@@ -14,6 +15,25 @@ from . import __version__, config, persistence, recovery, update_guard
 from .paths import HEARTBEAT_FILE, LOGON_TASK_NAME, MAIN_PID_FILE, PROGRAM_DATA, secure_program_data
 
 log = logging.getLogger("novablock.live_update")
+
+
+@contextmanager
+def installer_lock(timeout_ms: int = 0):
+    import win32event
+
+    lock = win32event.CreateMutex(None, False, "Global\\NovaBlock_Installer_SingleInstance")
+    acquired = False
+    try:
+        acquired = win32event.WaitForSingleObject(lock, timeout_ms) in (
+            win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED,
+        )
+        yield acquired
+    finally:
+        try:
+            if acquired:
+                win32event.ReleaseMutex(lock)
+        finally:
+            lock.Close()
 
 
 def _process_matches(pid: int, image: Path) -> bool:
@@ -195,26 +215,26 @@ class GuardedUpdate:
         if self.guard is not None and self.guard.poll() is None:
             self._request("finish", wait=False)
             self.guard.wait(timeout=8)
-        for path in (self.image, self.payload, self.backup, self.plan, self.guard_ready,
-                     self.application_ready, self.command):
-            path.unlink(missing_ok=True)
-        if self.folder.exists():
-            self.folder.rmdir()
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                for path in (self.image, self.payload, self.backup, self.plan, self.guard_ready,
+                             self.application_ready, self.command):
+                    path.unlink(missing_ok=True)
+                if self.folder.exists():
+                    self.folder.rmdir()
+                return
+            except OSError:
+                # The last readiness callback may still be closing its file.
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
 
     def run(self) -> str:
-        import win32api
-        import win32event
-
-        lock = win32event.CreateMutex(None, True, "Global\\NovaBlock_Installer_SingleInstance")
-        try:
-            if win32api.GetLastError() == 183:
+        with installer_lock() as acquired:
+            if not acquired:
                 raise ValueError("Une mise à jour est déjà en cours.")
-            try:
-                return self._run()
-            finally:
-                win32event.ReleaseMutex(lock)
-        finally:
-            lock.Close()
+            return self._run()
 
     def _run(self) -> str:
         try:
@@ -249,6 +269,7 @@ class GuardedUpdate:
         try:
             update_guard.atomic_write(PROGRAM_DATA / "last-guarded-update.json", json.dumps({
                 "version": __version__,
+                "session": self.token,
                 "secondary_contact_visible": bool(ready.get("secondary_contact_visible", False)),
             }))
         except OSError:
@@ -312,3 +333,26 @@ def signal_ready(status, monitor, token: str, show_window: bool = True) -> None:
     except FileNotFoundError:
         return
     status.root.after(150, signal_ready, status, monitor, token, show_window)
+
+
+def recovery_handoff_complete(token: str) -> bool:
+    """Only this successful update can take over the native recovery layer."""
+    folder = update_guard._session_for(token)
+    receipt = PROGRAM_DATA / "last-guarded-update.json"
+    try:
+        if folder.exists() or recovery.recovery_paused():
+            return False
+        result = json.loads(receipt.read_text(encoding="utf-8"))
+        return (isinstance(result, dict) and result.get("session") == token
+                and result.get("version") == __version__)
+    except (OSError, ValueError):
+        return False
+
+
+def wait_for_recovery_handoff(token: str) -> bool:
+    try:
+        return _wait_for(lambda: recovery_handoff_complete(token), timeout=30,
+                         description="The recovery handoff is not complete")
+    except RuntimeError:
+        log.warning("Bundled recovery repair deferred until the next regular startup")
+        return False

@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -65,6 +66,43 @@ class UpdateLeaseTests(unittest.TestCase):
 
 
 class GuardedUpdateTests(unittest.TestCase):
+    def test_native_repair_cannot_overlap_another_installer(self):
+        import win32event
+
+        lock = Mock()
+        with patch.object(win32event, "CreateMutex", return_value=lock), \
+             patch.object(win32event, "WaitForSingleObject", return_value=win32event.WAIT_TIMEOUT), \
+             patch.object(win32event, "ReleaseMutex") as release:
+            with live_update.installer_lock(2000) as acquired:
+                self.assertFalse(acquired)
+        release.assert_not_called()
+        lock.Close.assert_called_once_with()
+
+    def test_native_recovery_waits_for_matching_receipt_and_released_relay(self):
+        update = self.transaction
+        receipt = live_update.PROGRAM_DATA / "last-guarded-update.json"
+
+        def verify(finished, **_kwargs):
+            self.assertFalse(finished())
+            receipt.write_text(json.dumps({
+                "session": "past", "version": live_update.__version__,
+            }), encoding="utf-8")
+            self.assertFalse(finished())
+            receipt.write_text(json.dumps({
+                "session": update.token, "version": live_update.__version__,
+            }), encoding="utf-8")
+            update.folder.mkdir()
+            self.assertFalse(finished())
+            update.folder.rmdir()
+            maintenance.return_value = True
+            self.assertFalse(finished())
+            maintenance.return_value = False
+            return finished()
+
+        with patch.object(recovery, "recovery_paused", return_value=False) as maintenance, \
+             patch.object(live_update, "_wait_for", side_effect=verify):
+            self.assertTrue(live_update.wait_for_recovery_handoff(update.token))
+
     def test_application_readiness_is_refreshed_while_handoff_is_active(self):
         update = self.transaction
         update.folder.mkdir()
@@ -97,6 +135,23 @@ class GuardedUpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "La version précédente"):
                 update._run()
         restore.assert_called_once_with()
+
+    def test_readiness_cleanup_retries_a_transient_windows_file_lock(self):
+        update = self.transaction
+        update.folder.mkdir()
+        original_rmdir = Path.rmdir
+        calls = 0
+
+        def rmdir(path):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise PermissionError("readiness callback is finishing")
+            return original_rmdir(path)
+
+        with patch.object(Path, "rmdir", rmdir), patch.object(live_update.time, "sleep"):
+            update._finish()
+        self.assertFalse(update.folder.exists())
 
     def setUp(self):
         temporary = self.enterContext(tempfile.TemporaryDirectory())

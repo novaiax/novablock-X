@@ -73,6 +73,12 @@ class HeadlessRecoveryTests(IsolatedTest):
         self.repair.assert_called_once_with(kill_browsers=False)
         self.restart.assert_called_once_with()
 
+    def test_inconclusive_startup_dns_leaves_filters_intact_and_recovers_app(self):
+        self.dns.return_value = None
+        main.run_watchdog_headless()
+        self.repair.assert_not_called()
+        self.restart.assert_called_once_with()
+
     def test_running_healthy_app_is_not_duplicated(self):
         self.alive.return_value = True
         main.run_watchdog_headless()
