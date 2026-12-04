@@ -1,3 +1,10 @@
+# NovaBlock v1.0.45
+
+- Un compteur de jours et un grand bouton **RESET** permettent de déclarer un échec à la date choisie : aujourd’hui par défaut, ou une date antérieure. Annuler conserve le compteur.
+- L’historique conserve chaque échec avec son jour exact, sa date en français et la durée de la série précédente. Les vues **Mois / Année** filtrent ensemble les statistiques, les dates et le graphique.
+- La courbe cumulée monte à chaque échec et reste horizontale entre deux échecs. Les statistiques distinguent la meilleure série de la période et le record global.
+- Après validation d’un RESET, un popup triste animé affiche **« Tu as perdu. »**. Le compteur continue tant qu’aucun RESET n’est validé.
+
 # NovaBlock v1.0.44
 
 - NovaBlock retire son ancienne liste volumineuse du fichier `hosts` et supprime le cache et le téléchargement qui la recréaient.

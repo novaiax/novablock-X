@@ -11,13 +11,14 @@ from .gui import (
     BG, ACCENT, MUTED, PRIMARY, FONT_LG, FONT_MD, FONT_SM, _center,
 )
 from .monitor import HAS_UIA
+from .progress_ui import ProgressPanel
 
 
 class StatusWindow(BaseStatusWindow):
     """Stable fixed-size main window; no cumulative resizing on refresh."""
 
-    WIDTH = 880
-    HEIGHT = 645
+    WIDTH = 980
+    HEIGHT = 790
 
     def _build(self) -> None:
         # Move <=1.0.31 custom entries to popup-only storage before anything
@@ -52,15 +53,18 @@ class StatusWindow(BaseStatusWindow):
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
         body.columnconfigure(1, weight=2)
-        body.rowconfigure(1, weight=1)
+        body.rowconfigure(2, weight=1)
+
+        self.progress_panel = ProgressPanel(body, window=self.root, center=_center)
+        self.progress_panel.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 12))
 
         self.stats_lbl = tk.Label(body, text="", font=FONT_SM, fg=MUTED, bg=BG,
                                   justify="left", anchor="w", wraplength=800)
-        self.stats_lbl.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        self.stats_lbl.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 12))
 
         left = tk.Frame(body, bg=theme.PAPER, padx=16, pady=16,
                         highlightthickness=1, highlightbackground=theme.LINE)
-        left.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
+        left.grid(row=2, column=0, sticky="nsew", padx=(0, 12))
         self._build_contacts(left, wraplength=270, background=theme.PAPER)
 
         self.unlock_btn = theme.button(left, "Demander un code", self._request_unlock, kind="Primary")
@@ -72,7 +76,7 @@ class StatusWindow(BaseStatusWindow):
 
         panel = tk.Frame(body, bg=theme.PAPER, padx=18, pady=16,
                          highlightthickness=1, highlightbackground=theme.LINE)
-        panel.grid(row=1, column=1, sticky="nsew")
+        panel.grid(row=2, column=1, sticky="nsew")
         head = tk.Frame(panel, bg=theme.PAPER)
         head.pack(fill="x")
         tk.Label(head, text="Sites surveillés", font=theme.FONT_LG,
@@ -160,6 +164,7 @@ class StatusWindow(BaseStatusWindow):
             self._refresh_job = None
 
         cfg = config.load()
+        self.progress_panel.refresh(cfg)
         self._refresh_contacts(cfg)
         if not cfg.get("install_ts"):
             self.status_lbl.config(text="Non installé", fg=PRIMARY)
@@ -205,7 +210,7 @@ class StatusWindow(BaseStatusWindow):
             self.cancel_uninstall_btn.pack_forget()
 
         self.stats_lbl.config(text=(
-            f"Actif depuis {days_active}j  •  Demandes semaine : {wk}  •  Total : {total}  •  "
+            f"Installé depuis {days_active}j  •  Demandes semaine : {wk}  •  Total : {total}  •  "
             f"Rotation code : {next_rot}j{cooldown_txt}"
         ))
         self._refresh_custom_sites_panel()

@@ -4,6 +4,7 @@ import re
 import subprocess
 import threading
 import time
+from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -57,6 +58,8 @@ DEFAULTS: dict[str, Any] = {
     "user_name": "",
     "code_hash": "",
     "install_ts": 0,
+    "streak_start_date": "",
+    "failure_history": [],
     "unlock_requests": [],
     "temp_unlock_until": 0,
     "uninstall_initiated_at": 0,
@@ -494,6 +497,19 @@ def record_unlock_request() -> int:
         cfg["unlock_requests"] = [t for t in requests if now - t < 30 * 24 * 3600] + [now]
         save(cfg)
         return count_requests_last_week(cfg)
+
+
+def record_failure(failure_date: date) -> dict[str, Any]:
+    """Persist one user-confirmed failure without changing installation or filter state."""
+    from . import streaks
+
+    with _code_settings_lock:
+        cfg = load()
+        if cfg.get("_config_unreadable"):
+            raise ValueError("La configuration protégée est illisible.")
+        updated = streaks.record_failure(cfg, failure_date)
+        save(updated)
+        return updated
 
 
 def count_requests_last_week(cfg: dict[str, Any] | None = None) -> int:

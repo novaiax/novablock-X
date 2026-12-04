@@ -12,6 +12,7 @@ import requests
 
 from . import config, crypto, mailer, blocker, persistence, browser_policies, trusted_clock
 from . import theme
+from .progress_ui import ProgressPanel
 
 log = logging.getLogger("novablock.gui")
 
@@ -628,7 +629,7 @@ class StatusWindow:
         self.root = tk.Tk()
         self.root.title("NovaBlock")
         self.root.configure(bg=BG)
-        _center(self.root, 560, 740)
+        _center(self.root, 760, 890)
         self.root.protocol("WM_DELETE_WINDOW", self.root.withdraw)
         self._build()
         self._refresh()
@@ -642,6 +643,9 @@ class StatusWindow:
         self.status_lbl.pack(anchor="w", pady=(8, 8))
 
         self._build_contacts(frm, wraplength=480)
+
+        self.progress_panel = ProgressPanel(frm, window=self.root, center=_center)
+        self.progress_panel.pack(fill="x", pady=(4, 12))
 
         self.stats_lbl = tk.Label(frm, text="", font=FONT_SM, fg=MUTED, bg=BG, justify="left")
         self.stats_lbl.pack(anchor="w", pady=(0, 8))
@@ -724,6 +728,7 @@ class StatusWindow:
 
     def _refresh(self) -> None:
         cfg = config.load()
+        self.progress_panel.refresh(cfg)
         self._refresh_contacts(cfg)
         if not cfg.get("install_ts"):
             self.status_lbl.config(text="Non installé.", fg=PRIMARY)
@@ -758,7 +763,7 @@ class StatusWindow:
             self.cancel_uninstall_btn.pack_forget()
 
         self.stats_lbl.config(text=(
-            f"Actif depuis : {int(days_active)} jours\n"
+            f"Installé depuis : {int(days_active)} jours\n"
             f"Demandes de déblocage cette semaine : {wk}\n"
             f"Demandes de déblocage au total : {total}\n"
             f"Prochaine rotation du code : dans {next_rot}j"

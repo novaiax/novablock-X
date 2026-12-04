@@ -105,8 +105,8 @@ class CustomPopupConfigTests(unittest.TestCase):
             self.assertEqual(config.get_popup_urls(), ["https://example.com/private"])
 
     def test_main_window_has_one_fixed_compact_size(self):
-        self.assertEqual(StatusWindow.WIDTH, 880)
-        self.assertEqual(StatusWindow.HEIGHT, 645)
+        self.assertEqual(StatusWindow.WIDTH, 980)
+        self.assertEqual(StatusWindow.HEIGHT, 790)
 
 
 if __name__ == "__main__":
