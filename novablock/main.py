@@ -368,6 +368,7 @@ def main() -> int:
     parser.add_argument("--uninstall", action="store_true", help="Finalize uninstall")
     parser.add_argument("--check", action="store_true", help="Run diagnostic")
     parser.add_argument("--reapply", action="store_true", help="Force re-apply blocking")
+    parser.add_argument("--repair-legacy-hosts", action="store_true", help="Migrate the previous hosts block")
     parser.add_argument("--repair-firewall", action="store_true", help="Restore the required DoH rule set")
     parser.add_argument("--self-test", metavar="REPORT", help="Packaged runtime check; no installation")
     parser.add_argument("--update-relay", help=argparse.SUPPRESS)
@@ -425,6 +426,10 @@ def main() -> int:
         return run_uninstall_check()
     if args.check:
         return run_diagnostic()
+    if args.repair_legacy_hosts:
+        if not config.is_installed() or recovery.recovery_paused():
+            return 1
+        return 0 if blocker.migrate_legacy_hosts() else 1
     if args.reapply:
         if config.is_installed():
             blocker.apply_full_block()

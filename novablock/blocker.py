@@ -395,13 +395,13 @@ def _apply_hosts_block_locked() -> int:
     return 0
 
 
-def migrate_legacy_hosts() -> None:
+def migrate_legacy_hosts() -> bool:
     """Replace the old generated block and discard its downloaded cache."""
     from . import config
 
     with single_instance.hosts_write_lock() as owner:
         if not owner.acquired or config.is_temp_unlocked():
-            return
+            return False
         try:
             try:
                 content = _read_hosts_text(WINDOWS_HOSTS)
@@ -411,10 +411,12 @@ def migrate_legacy_hosts() -> None:
             _, managed, _ = _hosts_parts(content)
             if managed and COMPACT_HOSTS_MARKER not in managed.splitlines():
                 if not _apply_hosts_block_locked():
-                    return
+                    return False
             BLOCKLIST_CACHE.unlink(missing_ok=True)
+            return True
         except (OSError, ValueError) as e:
             log.warning("Could not migrate legacy hosts: %s", e)
+            return False
 
 
 def remove_hosts_block() -> None:

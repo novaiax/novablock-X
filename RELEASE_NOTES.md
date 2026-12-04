@@ -3,6 +3,7 @@
 - NovaBlock retire son ancienne liste volumineuse du fichier `hosts` et supprime le cache et le téléchargement qui la recréaient.
 - La liste locale conserve les blocages intégrés et les redirections SafeSearch. Le DNS familial assure le filtrage général et les sites personnalisés restent gérés par les popups.
 - Les entrées `hosts` externes à NovaBlock sont conservées lors de la migration, y compris sur Windows en français.
+- L’installateur attend que Windows libère l’ancien exécutable après l’arrêt de NovaBlock, puis réessaie le remplacement pendant que le relais de surveillance reste actif.
 
 # NovaBlock v1.0.43
 

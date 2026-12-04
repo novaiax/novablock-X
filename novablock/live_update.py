@@ -152,6 +152,20 @@ class GuardedUpdate:
                   description="The application did not exit voluntarily",
                   checkpoint=lambda: self._guard_checkpoint("stop"))
 
+    def _replace_binary(self, source: Path) -> None:
+        def replace() -> bool:
+            try:
+                source.replace(self.candidate)
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in (5, 32, 33):
+                    raise
+                return False
+            return True
+
+        _wait_for(replace, timeout=8,
+                  description="Windows did not release the application file after it exited",
+                  checkpoint=lambda: self._guard_checkpoint("stop"))
+
     def _switch_registration(self, *, restore: bool = False, verify_original: bool = False) -> None:
         from .installer import _legacy_update_script
 
@@ -196,7 +210,7 @@ class GuardedUpdate:
             self._switch_registration(verify_original=True)
         if self.replaced_asset:
             if self.backup.is_file():
-                self.backup.replace(self.candidate)
+                self._replace_binary(self.backup)
             elif self.previous != self.candidate:
                 self.candidate.unlink()
             self.replaced_asset = False
@@ -243,7 +257,7 @@ class GuardedUpdate:
             self.shutdown_started = True
             self._request("stop")
             self._wait_until_stopped(self.previous)
-            self.payload.replace(self.candidate)
+            self._replace_binary(self.payload)
             self.replaced_asset = True
             if self.previous != self.candidate:
                 self._switch_registration()

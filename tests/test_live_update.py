@@ -153,6 +153,30 @@ class GuardedUpdateTests(unittest.TestCase):
             update._finish()
         self.assertFalse(update.folder.exists())
 
+    def test_swap_waits_for_windows_to_release_the_executable(self):
+        update = self.transaction
+        update.folder.mkdir()
+        update.candidate.write_bytes(b"old")
+        update.payload.write_bytes(b"new")
+        original_replace = Path.replace
+        attempts = 0
+
+        def replace(source, target):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                self.assertEqual(update.candidate.read_bytes(), b"old")
+                raise PermissionError(13, "Windows has not released the image", str(target), 5)
+            return original_replace(source, target)
+
+        with patch.object(Path, "replace", replace), \
+             patch.object(update, "_guard_checkpoint") as checkpoint, \
+             patch.object(live_update.time, "sleep"):
+            update._replace_binary(update.payload)
+        self.assertEqual(update.candidate.read_bytes(), b"new")
+        self.assertEqual(attempts, 2)
+        self.assertEqual(checkpoint.call_args_list, [(("stop",), {}), (("stop",), {})])
+
     def setUp(self):
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(temporary)
