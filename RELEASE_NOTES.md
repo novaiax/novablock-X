@@ -1,3 +1,9 @@
+# NovaBlock v1.0.44
+
+- NovaBlock retire son ancienne liste volumineuse du fichier `hosts` et supprime le cache et le téléchargement qui la recréaient.
+- La liste locale conserve les blocages intégrés et les redirections SafeSearch. Le DNS familial assure le filtrage général et les sites personnalisés restent gérés par les popups.
+- Les entrées `hosts` externes à NovaBlock sont conservées lors de la migration, y compris sur Windows en français.
+
 # NovaBlock v1.0.43
 
 - Au démarrage, une réponse DNS indisponible ne déclenche plus de réécriture si le filtrage local est présent. La surveillance corrige toujours les écarts DNS confirmés.

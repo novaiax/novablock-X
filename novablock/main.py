@@ -78,27 +78,6 @@ def run_setup() -> bool:
     return wiz.run()
 
 
-def _migrate_hosts_if_youtube_present() -> None:
-    """Remove legacy Restricted Mode and newly whitelisted hosts entries."""
-    log = logging.getLogger("novablock.migration")
-    try:
-        from .paths import WINDOWS_HOSTS
-        if not WINDOWS_HOSTS.exists():
-            return
-        content = WINDOWS_HOSTS.read_text(encoding="utf-8", errors="ignore")
-        if "216.239.38.119" in content:
-            log.info("Detected legacy YouTube Restricted Mode hosts entry — rewriting block")
-            blocker.apply_full_block(kill_browsers=False)
-            return
-        for d in blocker.DOMAIN_WHITELIST:
-            if f" {d}\n" in content or f" {d}\r" in content:
-                log.info("Detected whitelisted domain %s still in hosts — rewriting", d)
-                blocker.apply_full_block(kill_browsers=False)
-                return
-    except Exception as e:
-        log.warning("youtube hosts migration check failed: %s", e)
-
-
 def ensure_persistence() -> None:
     """Refresh task actions in place; never delete the recovery safety net.
 
@@ -108,7 +87,6 @@ def ensure_persistence() -> None:
     log = logging.getLogger("novablock.persistence_check")
     if recovery.shutdown_requested():
         return
-    _migrate_hosts_if_youtube_present()
     for label, valid, install in (
         ("SYSTEM watchdog task", persistence.task_exists,
          persistence.install_scheduled_task),
@@ -204,6 +182,7 @@ def run_app(update_session: str | None = None) -> None:
             return
         with installer_lock(timeout_ms=2000 if update_session else 0) as acquired:
             if acquired and (not update_session or recovery_handoff_complete(update_session)):
+                blocker.migrate_legacy_hosts()
                 install_bundled_recovery()
 
     threading.Thread(target=maintain_installation, name="NovaBlockPersistenceRepair",

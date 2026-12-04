@@ -2,12 +2,9 @@ import ctypes
 import json
 import logging
 import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
-
-import requests
 
 from . import single_instance
 from .paths import (
@@ -21,7 +18,7 @@ from .paths import (
 
 log = logging.getLogger("novablock.blocker")
 
-BLOCKLIST_URL = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts"
+COMPACT_HOSTS_MARKER = "# NovaBlock compact hosts v1"
 FALLBACK_DOMAINS = [
     "pornhub.com", "www.pornhub.com",
     "xvideos.com", "www.xvideos.com",
@@ -42,7 +39,7 @@ FALLBACK_DOMAINS = [
     "literotica.com", "www.literotica.com",
 ]
 
-# Always blocked, regardless of what the StevenBlack list returns.
+# Always blocked in the local list.
 # Yandex is a known porn-bypass (Russian search engine that indexes content
 # Google/Bing filter out). All TLD variants are listed.
 EXTRA_DOMAINS = [
@@ -72,11 +69,7 @@ EXTRA_DOMAINS = [
 EXTRA_DOMAINS = [d for d in EXTRA_DOMAINS if "duckduckgo" not in d]
 
 
-# Hostname whitelist: never write these into the hosts block, even if the
-# StevenBlack adult list (50k domains) contains them. Used for legitimate
-# sites that get false-flagged as adult by upstream aggregators — typically
-# streaming platforms, news sites, or community subdomains that occasionally
-# host adult content but are mostly fine.
+# Keep explicitly allowed domains out of the generated hosts block.
 #
 # Protection still applies to genuinely adult titles via the window-title
 # monitor in monitor.py (porn/sex/milf/etc. in the page title triggers the
@@ -215,67 +208,31 @@ def _run(cmd: list[str], check: bool = False, timeout: int = 30) -> tuple[int, s
         return -1, "", str(e)
 
 
-def download_blocklist(force: bool = False) -> list[str]:
-    ensure_dirs()
-    if not force and BLOCKLIST_CACHE.exists():
-        age = time.time() - BLOCKLIST_CACHE.stat().st_mtime
-        if age < 7 * 24 * 3600:
-            cached = BLOCKLIST_CACHE.read_text(encoding="utf-8", errors="ignore").splitlines()
-            return list(set(cached + EXTRA_DOMAINS))
-
-    domains: list[str] = []
-    try:
-        r = requests.get(BLOCKLIST_URL, timeout=20)
-        r.raise_for_status()
-        for line in r.text.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split()
-            if len(parts) >= 2 and parts[0] in ("0.0.0.0", "127.0.0.1"):
-                d = parts[1].strip().lower()
-                if d and "." in d and d != "0.0.0.0":
-                    domains.append(d)
-        if domains:
-            domains = list(set(domains + EXTRA_DOMAINS))
-            BLOCKLIST_CACHE.write_text("\n".join(sorted(set(domains))), encoding="utf-8")
-            log.info("Downloaded %d domains from StevenBlack (+%d extras)",
-                     len(domains) - len(EXTRA_DOMAINS), len(EXTRA_DOMAINS))
-            return domains
-    except Exception as e:
-        log.warning("blocklist download failed: %s", e)
-
-    if BLOCKLIST_CACHE.exists():
-        cached = BLOCKLIST_CACHE.read_text(encoding="utf-8", errors="ignore").splitlines()
-        return list(set(cached + EXTRA_DOMAINS))
-    return list(set(FALLBACK_DOMAINS + EXTRA_DOMAINS))
-
-
-def backup_hosts() -> None:
+def backup_hosts(original: str) -> None:
     ensure_dirs()
     if HOSTS_BACKUP.exists():
         return
     if WINDOWS_HOSTS.exists():
-        shutil.copy2(WINDOWS_HOSTS, HOSTS_BACKUP)
+        HOSTS_BACKUP.write_text(original, encoding="utf-8", errors="surrogateescape", newline="")
         log.info("Backed up hosts file")
 
 
-def _strip_block(content: str) -> str:
-    if BLOCK_MARKER_START not in content:
-        return content
+def _hosts_parts(content: str) -> tuple[str, str, str]:
+    """Keep the text before and after the one complete managed block."""
     lines = content.splitlines(keepends=True)
-    out = []
-    skipping = False
-    for ln in lines:
-        if BLOCK_MARKER_START in ln:
-            skipping = True
-            continue
-        if BLOCK_MARKER_END in ln:
-            skipping = False
-            continue
-        if not skipping:
-            out.append(ln)
-    return "".join(out)
+    starts = [index for index, line in enumerate(lines) if line.strip() == BLOCK_MARKER_START]
+    ends = [index for index, line in enumerate(lines) if line.strip() == BLOCK_MARKER_END]
+    if not starts and not ends:
+        return content, "", ""
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+        raise ValueError("Invalid NovaBlock markers in hosts")
+    start, end = starts[0], ends[0] + 1
+    return "".join(lines[:start]), "".join(lines[start:end]), "".join(lines[end:])
+
+
+def _read_hosts_text(path: Path) -> str:
+    with path.open(encoding="utf-8", errors="surrogateescape", newline="") as stream:
+        return stream.read()
 
 
 def _build_block(domains: list[str]) -> str:
@@ -289,39 +246,18 @@ def _build_block(domains: list[str]) -> str:
         out.append(f"{ip} {host}")
         seen.add(host)
     out.append("")
-    out.append("# Adult content blocklist (StevenBlack + custom)")
+    out.append("# Local blocklist. Family DNS filters the wider category.")
     for d in domains:
         d = d.strip().lower()
         if not d or d in seen or "." not in d:
             continue
         seen.add(d)
         out.append(f"0.0.0.0 {d}")
-    out.append(BLOCK_MARKER_END)
+    out.extend((COMPACT_HOSTS_MARKER, BLOCK_MARKER_END))
     return "\n".join(out) + "\n"
 
 
-# ---------------------------------------------------------------------------
-# WARNING — READ BEFORE "FIXING" THE icacls CALLS BELOW
-#
-# The "Administrators" and "Users" grants below are NO-OPS on a non-English
-# Windows: icacls resolves built-in groups by their LOCALISED name, so on a
-# French install it fails with "No mapping between account names and security
-# IDs was done" and leaves hosts readable by SYSTEM only. The locale-proof
-# form is the well-known SID: *S-1-5-32-544 (Administrators),
-# *S-1-5-32-545 (Users), *S-1-5-18 (SYSTEM).
-#
-# This is deliberately NOT fixed. Making hosts readable again hands the
-# Windows DNS client the full ~77k-entry blocklist, and Dnscache degrades to
-# ~43 SECONDS per name resolution (measured 2026-08-27). The machine becomes
-# unusable. Owner decided on 2026-08-27 to leave the hosts layer inert;
-# blocking is carried by Family DNS + the DoH firewall rules + browser
-# policies + the window/title monitor.
-#
-# If you ever want the hosts layer back, you MUST do both together:
-#   1. switch these grants to SIDs, AND
-#   2. cut the blocklist down to a few thousand entries,
-# otherwise you will break name resolution on this machine again.
-# ---------------------------------------------------------------------------
+HOSTS_ACL = ("*S-1-5-18:F", "*S-1-5-32-544:F", "*S-1-5-32-545:R")
 
 
 def unlock_hosts_acl() -> None:
@@ -330,17 +266,13 @@ def unlock_hosts_acl() -> None:
     # WRITE_DAC permission for Administrators.
     _run(["takeown", "/f", str(WINDOWS_HOSTS)], timeout=15)
     _run(["icacls", str(WINDOWS_HOSTS), "/reset"], timeout=15)
-    _run(["icacls", str(WINDOWS_HOSTS), "/grant:r", "Administrators:F"], timeout=15)
-    _run(["icacls", str(WINDOWS_HOSTS), "/grant:r", "SYSTEM:F"], timeout=15)
-    _run(["icacls", str(WINDOWS_HOSTS), "/grant:r", "Users:R"], timeout=15)
+    _run(["icacls", str(WINDOWS_HOSTS), "/grant:r", *HOSTS_ACL], timeout=15)
 
 
 def lock_hosts_acl() -> None:
-    _run(["icacls", str(WINDOWS_HOSTS), "/inheritance:r"], timeout=15)
-    _run(["icacls", str(WINDOWS_HOSTS), "/grant:r", "SYSTEM:F"], timeout=15)
-    # Keep Administrators with Full so we can re-write at next watchdog tick.
-    _run(["icacls", str(WINDOWS_HOSTS), "/grant:r", "Administrators:F"], timeout=15)
-    _run(["icacls", str(WINDOWS_HOSTS), "/grant:r", "Users:R"], timeout=15)
+    code, _, _ = _run(["icacls", str(WINDOWS_HOSTS), "/grant:r", *HOSTS_ACL], check=True, timeout=15)
+    if code == 0:
+        _run(["icacls", str(WINDOWS_HOSTS), "/inheritance:r"], check=True, timeout=15)
 
 
 def _atomic_write_hosts(content: str) -> None:
@@ -363,7 +295,7 @@ def _atomic_write_hosts(content: str) -> None:
     each failure cascaded into the watchdog hammering the file in a loop
     and degraded the whole DNS pipeline for ~3 minutes."""
     temp = WINDOWS_HOSTS.with_name(WINDOWS_HOSTS.name + ".novablock.tmp")
-    temp.write_text(content, encoding="utf-8")
+    temp.write_text(content, encoding="utf-8", errors="surrogateescape", newline="")
 
     # Strategy 1: os.replace (preferred — atomic)
     try:
@@ -388,7 +320,7 @@ def _atomic_write_hosts(content: str) -> None:
 
     # Strategy 3: in-place truncate + write (non-atomic, but works under
     # FILE_SHARE_READ locks held by Chrome / Edge / Firefox).
-    with open(WINDOWS_HOSTS, "w", encoding="utf-8") as f:
+    with open(WINDOWS_HOSTS, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
         f.write(content)
     try:
         os.unlink(temp)
@@ -397,20 +329,12 @@ def _atomic_write_hosts(content: str) -> None:
 
 
 def _read_hosts_safe() -> str:
-    """Read hosts file robustly. If unreadable or hosts is missing, restore
-    from backup. If no backup, return a minimal default content."""
-    if WINDOWS_HOSTS.exists():
-        try:
-            return WINDOWS_HOSTS.read_text(encoding="utf-8", errors="ignore")
-        except Exception as e:
-            log.warning("hosts unreadable (%s) — attempting restore from backup", e)
-    if HOSTS_BACKUP.exists():
-        try:
-            shutil.copy2(HOSTS_BACKUP, WINDOWS_HOSTS)
-            log.warning("Restored hosts file from backup")
-            return WINDOWS_HOSTS.read_text(encoding="utf-8", errors="ignore")
-        except Exception as e:
-            log.error("backup restore failed: %s", e)
+    """Reuse the backup only when the live file is missing."""
+    try:
+        return _read_hosts_text(WINDOWS_HOSTS)
+    except FileNotFoundError:
+        if HOSTS_BACKUP.exists():
+            return _read_hosts_text(HOSTS_BACKUP)
     # Last resort: minimal default that Windows ships with
     return (
         "# Copyright (c) 1993-2009 Microsoft Corp.\n"
@@ -420,91 +344,88 @@ def _read_hosts_safe() -> str:
     )
 
 
-def apply_hosts_block(domains: list[str] | None = None) -> int:
-    """Apply the NovaBlock host block, serialised across processes.
-
-    The scheduled-task watchdog and the main app both start at boot within
-    milliseconds of each other. is_running() cannot separate them (the
-    watchdog checks before the main app reaches acquire()), so both used to
-    rewrite hosts at the same time and both failed with PermissionError.
-    That left a pending whitelist migration permanently unapplied and made
-    every boot retry the write, hammering the DNS client. The mutex makes
-    the loser wait instead of collide."""
-    with single_instance.hosts_write_lock():
-        return _apply_hosts_block_locked(domains)
+def apply_hosts_block() -> int:
+    """Apply the local block while holding the cross-process hosts lock."""
+    with single_instance.hosts_write_lock() as owner:
+        if not owner.acquired:
+            log.warning("Could not lock hosts for repair")
+            return 0
+        return _apply_hosts_block_locked()
 
 
-def _apply_hosts_block_locked(domains: list[str] | None = None) -> int:
-    """Apply the NovaBlock host block to the hosts file. Robust against
-    PermissionError (one retry after re-unlocking the ACL) and missing /
-    corrupted hosts (restore from backup, then re-apply)."""
-    backup_hosts()
-    if domains is None:
-        domains = download_blocklist()
+def _apply_hosts_block_locked() -> int:
+    domains = sorted(set(FALLBACK_DOMAINS + EXTRA_DOMAINS) - DOMAIN_WHITELIST)
 
     last_err: Exception | None = None
-    success = False
     for attempt in (1, 2, 3):
         try:
-            unlock_hosts_acl()
+            if attempt > 1 and WINDOWS_HOSTS.exists():
+                unlock_hosts_acl()
             existing = _read_hosts_safe()
-            cleaned = _strip_block(existing)
-            if not cleaned.endswith("\n"):
-                cleaned += "\n"
-            # Filter out whitelisted domains. The StevenBlack adult list is
-            # broad and occasionally catches mainstream sites; the whitelist
-            # is the single source of truth for sites the user explicitly
-            # allowed even if upstream classifies them as adult.
-            domains = [d for d in domains if d.lower().strip() not in DOMAIN_WHITELIST]
-            new_content = cleaned + _build_block(domains)
+            before, _, after = _hosts_parts(existing)
+            newline = "\r\n" if "\r\n" in existing else "\n"
+            original = before + after
+            if before and not before.endswith("\n"):
+                before += newline
+            new_content = before + _build_block(domains).replace("\n", newline) + after
             # Skip the write + flushdns entirely if nothing actually changed.
             # `ipconfig /flushdns` is expensive (5–10s on a saturated DNS
             # Client service) and forces every browser tab to re-resolve
             # every hostname, which is what made apply_hosts_block at
             # startup feel like a 3-minute outage. With this guard, the
             # watchdog tick on a healthy install is a no-op read.
-            if existing == new_content:
+            if WINDOWS_HOSTS.exists() and existing == new_content:
                 log.debug("hosts block already up-to-date — skip write+flush")
-                success = True
-                return len(set(domains))
+                return len(domains)
+            backup_hosts(original)
             _atomic_write_hosts(new_content)
+            lock_hosts_acl()
             _run(["ipconfig", "/flushdns"], timeout=10)
             log.info("Applied hosts block: %d domains (attempt %d)",
-                     len(set(domains)), attempt)
-            success = True
-            return len(set(domains))
-        except PermissionError as e:
-            last_err = e
-            log.warning("hosts write PermissionError (attempt %d) — re-unlocking ACL", attempt)
-            time.sleep(1.5)
+                     len(domains), attempt)
+            return len(domains)
+        except ValueError as e:
+            log.error("Could not repair hosts: %s", e)
+            return 0
         except OSError as e:
             last_err = e
             log.warning("hosts write OSError (attempt %d): %s", attempt, e)
             time.sleep(1.5)
-        finally:
-            # Only re-lock the ACL on success. If we failed, leaving the ACL
-            # unlocked makes the *next* tick more likely to succeed — locking
-            # after a failure was making the system get stuck (PermissionError
-            # forever, netsh/ipconfig timeouts, internet broken).
-            if success:
-                try:
-                    lock_hosts_acl()
-                except Exception:
-                    pass
     log.error("Failed to apply hosts block after 3 attempts: %s", last_err)
     return 0
 
 
+def migrate_legacy_hosts() -> None:
+    """Replace the old generated block and discard its downloaded cache."""
+    from . import config
+
+    with single_instance.hosts_write_lock() as owner:
+        if not owner.acquired or config.is_temp_unlocked():
+            return
+        try:
+            try:
+                content = _read_hosts_text(WINDOWS_HOSTS)
+            except PermissionError:
+                unlock_hosts_acl()
+                content = _read_hosts_text(WINDOWS_HOSTS)
+            _, managed, _ = _hosts_parts(content)
+            if managed and COMPACT_HOSTS_MARKER not in managed.splitlines():
+                if not _apply_hosts_block_locked():
+                    return
+            BLOCKLIST_CACHE.unlink(missing_ok=True)
+        except (OSError, ValueError) as e:
+            log.warning("Could not migrate legacy hosts: %s", e)
+
+
 def remove_hosts_block() -> None:
-    unlock_hosts_acl()
-    try:
-        if WINDOWS_HOSTS.exists():
-            existing = WINDOWS_HOSTS.read_text(encoding="utf-8", errors="ignore")
-            cleaned = _strip_block(existing)
-            WINDOWS_HOSTS.write_text(cleaned, encoding="utf-8")
+    with single_instance.hosts_write_lock() as owner:
+        if not owner.acquired or not WINDOWS_HOSTS.exists():
+            return
+        before, managed, after = _hosts_parts(_read_hosts_text(WINDOWS_HOSTS))
+        if managed:
+            unlock_hosts_acl()
+            _atomic_write_hosts(before + after)
             _run(["ipconfig", "/flushdns"], timeout=10)
-    finally:
-        pass
 
 
 def hosts_block_present() -> bool:
@@ -529,14 +450,18 @@ def hosts_block_present() -> bool:
         with open(WINDOWS_HOSTS, "rb") as f:
             f.seek(max(0, size - 4096))
             tail = f.read().decode("utf-8", errors="ignore")
-        return BLOCK_MARKER_END in tail
+        if BLOCK_MARKER_END in tail:
+            return True
+        _, managed, _ = _hosts_parts(_read_hosts_text(WINDOWS_HOSTS))
+        return bool(managed)
     except (PermissionError, OSError) as e:
         # Cannot verify. Assume intact: re-applying blindly here is far more
         # damaging (rewrite storm) than skipping one verification round.
         log.debug("hosts_block_present: unreadable (%s) — assuming intact", e)
         return True
-    except Exception:
-        return False
+    except ValueError as e:
+        log.warning("hosts_block_present: %s", e)
+        return True
 
 
 def list_active_interfaces() -> list[str]:
@@ -686,13 +611,7 @@ def apply_full_block(kill_browsers: bool = True) -> dict:
         log.warning("apply_full_block called without admin")
         return {"hosts": 0, "dns": 0, "admin": False}
     from . import browser_policies, firewall, browser_kill, config
-    domains = download_blocklist()
-    # Include user-defined custom domains + their www variants
-    customs = config.get_custom_domains()
-    for d in customs:
-        domains.append(d)
-        domains.append(f"www.{d}")
-    n_hosts = apply_hosts_block(domains)
+    n_hosts = apply_hosts_block()
     # Only touch DNS if it's actually not locked. Re-applying when it's already
     # correct wastes time and (worse) risks leaving the interface mid-config
     # if `netsh` times out under load (OBS streaming, heavy disk I/O, etc.).
@@ -710,7 +629,7 @@ def apply_full_block(kill_browsers: bool = True) -> dict:
     n_killed = browser_kill.kill_all_browsers() if kill_browsers else 0
     return {"hosts": n_hosts, "dns": n_dns, "policies": pol,
             "firewall": n_fw, "browsers_killed": n_killed,
-            "custom": len(customs), "admin": True}
+            "custom": len(config.get_custom_domains()), "admin": True}
 
 
 def remove_full_block() -> None:

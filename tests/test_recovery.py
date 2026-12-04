@@ -390,7 +390,6 @@ class ProcessProtectionTests(IsolatedTest):
 
 class RegistrationTests(IsolatedTest):
     def test_tasks_are_replaced_without_delete_gap(self):
-        self.mock(main, "_migrate_hosts_if_youtube_present")
         self.mock(recovery, "shutdown_requested", return_value=False)
         for name in ("task_exists", "logon_task_matches_current_user",
                      "startup_registry_matches", "startup_shortcut_present"):
@@ -406,7 +405,6 @@ class RegistrationTests(IsolatedTest):
         delete_app.assert_not_called()
 
     def test_healthy_persistence_is_not_rewritten_at_each_restart(self):
-        self.mock(main, "_migrate_hosts_if_youtube_present")
         self.mock(recovery, "shutdown_requested", return_value=False)
         for name in ("task_exists", "logon_task_matches_current_user",
                      "startup_registry_matches", "startup_shortcut_present"):
