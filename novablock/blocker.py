@@ -421,9 +421,9 @@ def remove_hosts_block() -> None:
     with single_instance.hosts_write_lock() as owner:
         if not owner.acquired or not WINDOWS_HOSTS.exists():
             return
+        unlock_hosts_acl()
         before, managed, after = _hosts_parts(_read_hosts_text(WINDOWS_HOSTS))
         if managed:
-            unlock_hosts_acl()
             _atomic_write_hosts(before + after)
             _run(["ipconfig", "/flushdns"], timeout=10)
 

@@ -22,7 +22,7 @@ class HostsMigrationTests(unittest.TestCase):
         ))
         stack.enter_context(patch.object(blocker, "ensure_dirs"))
         stack.enter_context(patch.object(blocker, "lock_hosts_acl"))
-        stack.enter_context(patch.object(blocker, "unlock_hosts_acl"))
+        self.unlock_acl = stack.enter_context(patch.object(blocker, "unlock_hosts_acl"))
         stack.enter_context(patch.object(
             blocker.single_instance, "hosts_write_lock",
             return_value=nullcontext(SimpleNamespace(acquired=True)),
@@ -79,6 +79,17 @@ class HostsMigrationTests(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), self.prefix + self.suffix)
         blocker.migrate_legacy_hosts()
         self.assertFalse(self.cache.exists())
+
+    def test_removal_recovers_the_legacy_acl_before_reading_hosts(self):
+        read_hosts = blocker._read_hosts_text
+
+        def guarded_read(path):
+            self.unlock_acl.assert_called_once_with()
+            return read_hosts(path)
+
+        with patch.object(blocker, "_read_hosts_text", side_effect=guarded_read):
+            blocker.remove_hosts_block()
+        self.assertEqual(self.hosts.read_bytes(), self.prefix + self.suffix)
 
 
 if __name__ == "__main__":
