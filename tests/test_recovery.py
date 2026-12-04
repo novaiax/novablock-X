@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from novablock import main, recovery, companion, single_instance, process_protect
+from novablock import main, recovery, companion, single_instance, process_protect, watchdog
 
 
 class IsolatedTest(unittest.TestCase):
@@ -104,6 +104,37 @@ class HeadlessRecoveryTests(IsolatedTest):
         main.run_watchdog_headless()
         self.restart.assert_not_called()
         self.repair.assert_not_called()
+
+
+class DnsWatchdogTests(IsolatedTest):
+    def test_failed_dns_repairs_retry_without_restarting_windows_services(self):
+        self.mock(watchdog.config, "load", return_value={
+            "install_ts": time.time(),
+            "default_popup_sites_seeded": True,
+        })
+        self.mock(watchdog.config, "is_temp_unlocked", return_value=False)
+        self.mock(watchdog.config, "needs_code_rotation", return_value=False)
+        self.mock(watchdog, "_streaming_active", return_value=False)
+        self.mock(watchdog.recovery, "fast_layer_healthy", return_value=True)
+        self.mock(watchdog.browser_kill, "close_uc_browser_processes")
+        self.mock(watchdog.blocker, "hosts_block_present", return_value=True)
+        self.mock(watchdog.blocker, "dns_is_locked", return_value=False)
+        apply_dns = self.mock(watchdog.blocker, "set_family_dns", return_value=0)
+        browser_policies = self.mock(watchdog.browser_policies, "policies_present", return_value=True)
+        firewall = self.mock(watchdog.firewall, "doh_blocked", return_value=True)
+        system_task = self.mock(watchdog.persistence, "task_exists", return_value=True)
+        self.mock(watchdog.persistence, "logon_task_matches_current_user", return_value=True)
+        service_command = self.stack.enter_context(patch(
+            "subprocess.run", side_effect=AssertionError("Unexpected system command"),
+        ))
+
+        instance = watchdog.Watchdog()
+        for _ in range(4):
+            instance._tick()
+
+        service_command.assert_not_called()
+        for check in (apply_dns, browser_policies, firewall, system_task):
+            self.assertEqual(check.call_count, 4)
 
 
 class InteractiveTaskTests(IsolatedTest):

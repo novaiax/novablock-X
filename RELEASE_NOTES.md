@@ -1,6 +1,7 @@
 # NovaBlock v1.0.43
 
 - Au démarrage, une réponse DNS indisponible ne déclenche plus de réécriture si le filtrage local est présent. La surveillance corrige toujours les écarts DNS confirmés.
+- Si la correction du DNS échoue, NovaBlock réessaie au contrôle suivant sans redémarrer le service DNS de Windows.
 - Le service de récupération applique ses commandes de pare-feu dans l’ordre et réessaie si Windows refuse une opération. Il retire le blocage réseau temporaire après avoir vérifié que NovaBlock est de nouveau actif.
 - Après une mise à jour confirmée, NovaBlock installe le composant de récupération livré avec la nouvelle version une fois le relais temporaire arrêté.
 
